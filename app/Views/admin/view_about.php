@@ -19,7 +19,7 @@
         <div class="card-header d-flex align-items-center justify-content-between">
           <div>
             <h5 class="mb-0">About Us Page Sections</h5>
-            <small class="text-muted">Manage the 6 main sections shown on http://localhost:3000/about-us</small>
+            <small class="text-muted">Manage the main sections shown on http://localhost:3000/about-us</small>
           </div>
           <a href="<?= base_url(); ?>Admin/About/Edit/<?= $about->about_id ?? 1; ?>" class="btn btn-primary btn-sm"><i class="bx bx-edit-alt me-1"></i> Edit All Sections</a>
         </div>
@@ -54,6 +54,22 @@
                 <td><?= htmlspecialchars(substr(strip_tags($about->network_description ?? ''), 0, 80)) ?>...</td>
                 <td>
                   <a class="dropdown-item" href="<?= base_url(); ?>Admin/About/Edit/<?= $about->about_id ?? 1; ?>#network_title"><i class="icon-base bx bx-edit-alt me-2"></i></a>
+                </td>
+              </tr>
+
+              <!-- Key Highlights & Facilities -->
+              <tr>
+                <td>★</td>
+                <td><strong>Key Highlights &amp; Facilities</strong></td>
+                <td><?= htmlspecialchars($about->highlights_title ?? 'Key Highlights & Facilities') ?></td>
+                <td>
+                  <?php
+                    $hlItems = !empty($about->highlights_items) ? json_decode($about->highlights_items, true) : [];
+                    echo !empty($hlItems) ? count($hlItems) . ' Highlight cards configured' : 'Capacity, Accommodation, Amenities...';
+                  ?>
+                </td>
+                <td>
+                  <a class="dropdown-item" href="<?= base_url(); ?>Admin/About/Edit/<?= $about->about_id ?? 1; ?>#highlights_title"><i class="icon-base bx bx-edit-alt me-2"></i></a>
                 </td>
               </tr>
 
@@ -92,6 +108,17 @@
                 <td><?= htmlspecialchars(substr(strip_tags($about->neighbourhood_description ?? ''), 0, 80)) ?>...</td>
                 <td>
                   <a class="dropdown-item" href="<?= base_url(); ?>Admin/About/Edit/<?= $about->about_id ?? 1; ?>#neighbourhood_title"><i class="icon-base bx bx-edit-alt me-2"></i></a>
+                </td>
+              </tr>
+
+              <!-- Office Contact & Location -->
+              <tr>
+                <td>★</td>
+                <td><strong>Office Contact &amp; Location</strong></td>
+                <td><?= htmlspecialchars($about->office_title ?? 'Office Contact & Location') ?></td>
+                <td><?= htmlspecialchars(substr((string) ($about->office_address ?? 'Prathibha Layout, Kakkanad, Kochi – 682030'), 0, 80)) ?>...</td>
+                <td>
+                  <a class="dropdown-item" href="<?= base_url(); ?>Admin/About/Edit/<?= $about->about_id ?? 1; ?>#office_title"><i class="icon-base bx bx-edit-alt me-2"></i></a>
                 </td>
               </tr>
 

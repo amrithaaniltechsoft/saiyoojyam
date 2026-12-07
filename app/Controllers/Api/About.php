@@ -29,6 +29,80 @@ class About extends BaseController
             ]);
         }
 
+        // Ensure Key Highlights columns exist and have initial defaults if missing
+        $fields = $db->getFieldNames('saiyoojyam_about');
+        $highlightsAdded = false;
+        $hlCols = [
+            'highlights_subtitle' => 'VARCHAR(255) NULL',
+            'highlights_title'    => 'VARCHAR(255) NULL',
+            'highlights_items'    => 'LONGTEXT NULL',
+        ];
+        foreach ($hlCols as $colName => $colDef) {
+            if (!in_array($colName, $fields)) {
+                $db->query("ALTER TABLE `saiyoojyam_about` ADD COLUMN `{$colName}` {$colDef};");
+                $highlightsAdded = true;
+            }
+        }
+        if ($highlightsAdded || empty($row->highlights_title)) {
+            $defaultHighlights = [
+                [
+                    'label'  => 'Capacity',
+                    'value'  => '250 Residents',
+                    'detail' => 'Working Women & Students',
+                    'icon'   => 'Users',
+                ],
+                [
+                    'label'  => 'Accommodation',
+                    'value'  => 'Fully Furnished Rooms',
+                    'detail' => 'A/C & Non-A/C Rooms',
+                    'icon'   => 'BedDouble',
+                ],
+                [
+                    'label'  => 'Amenities',
+                    'value'  => 'Modern Living Essentials',
+                    'detail' => "High-Speed Elevator\nImported Furniture\nHigh-Speed Wi-Fi\nHygienic Dining",
+                    'icon'   => 'Sparkles',
+                ],
+            ];
+            $idCol = isset($row->about_id) ? 'about_id' : 'id';
+            $db->table('saiyoojyam_about')->where($idCol, $row->{$idCol})->update([
+                'highlights_subtitle' => 'At a Glance',
+                'highlights_title'    => 'Key Highlights & Facilities',
+                'highlights_items'    => json_encode($defaultHighlights),
+            ]);
+            $row = $db->table('saiyoojyam_about')->get()->getRow();
+        }
+
+        // Ensure Office Contact & Location columns exist and have initial defaults if missing
+        $fields = $db->getFieldNames('saiyoojyam_about');
+        $officeAdded = false;
+        $officeCols = [
+            'office_subtitle' => 'VARCHAR(255) NULL',
+            'office_title'    => 'VARCHAR(255) NULL',
+            'office_address'  => 'TEXT NULL',
+            'office_website'  => 'VARCHAR(255) NULL',
+            'office_phone'    => 'VARCHAR(255) NULL',
+            'office_email'    => 'VARCHAR(255) NULL',
+        ];
+        foreach ($officeCols as $colName => $colDef) {
+            if (!in_array($colName, $fields)) {
+                $db->query("ALTER TABLE `saiyoojyam_about` ADD COLUMN `{$colName}` {$colDef};");
+                $officeAdded = true;
+            }
+        }
+        if ($officeAdded || empty($row->office_title)) {
+            $idCol = isset($row->about_id) ? 'about_id' : 'id';
+            $db->table('saiyoojyam_about')->where($idCol, $row->{$idCol})->update([
+                'office_subtitle' => 'Get in Touch',
+                'office_title'    => 'Office Contact & Location',
+                'office_address'  => 'Prathibha Layout, Second Cross Road, Block Panchayath Office Road, Kusumagiri P.O., Kakkanad, Kochi – 682030',
+                'office_website'  => 'https://saiyoojyam.com',
+                'office_phone'    => '8129339122 / 7034111368',
+                'office_email'    => 'saiyoojyam@gmail.com',
+            ]);
+            $row = $db->table('saiyoojyam_about')->get()->getRow();
+        }
+
         $baseUrl = base_url();
         if (!str_ends_with($baseUrl, '/')) {
             $baseUrl .= '/';
@@ -151,6 +225,31 @@ class About extends BaseController
             'items'    => $specItems,
         ];
 
+        // Key Highlights & Facilities
+        $highlightItems = [];
+        if (!empty($row->highlights_items)) {
+            $decodedHighlights = json_decode($row->highlights_items, true);
+            if (is_array($decodedHighlights)) {
+                foreach ($decodedHighlights as $hItem) {
+                    if (!is_array($hItem)) continue;
+                    $rawDetail = trim((string) ($hItem['detail'] ?? ''));
+                    $lines = array_values(array_filter(array_map('trim', preg_split('/\r\n|\r|\n/', $rawDetail) ?: [])));
+                    $highlightItems[] = [
+                        'label'  => trim((string) ($hItem['label'] ?? '')),
+                        'value'  => trim((string) ($hItem['value'] ?? '')),
+                        'icon'   => trim((string) ($hItem['icon'] ?? 'Sparkles')),
+                        'detail' => count($lines) <= 1 ? $rawDetail : '',
+                        'items'  => count($lines) > 1 ? $lines : [],
+                    ];
+                }
+            }
+        }
+        $highlights = [
+            'subtitle' => $row->highlights_subtitle ?? '',
+            'title'    => $row->highlights_title ?? '',
+            'items'    => $highlightItems,
+        ];
+
         // 5. Neighbourhood Facilities
         $neighbourhoodDesc = $row->neighbourhood_description ?? '';
         $landmarksRaw = $row->neighbourhood_landmarks ?? '';
@@ -164,6 +263,16 @@ class About extends BaseController
             'description' => strip_tags($neighbourhoodDesc),
             'raw_desc'    => $neighbourhoodDesc,
             'landmarks'   => $landmarksList,
+        ];
+
+        // Office Contact & Location
+        $officeContact = [
+            'subtitle' => trim((string) ($row->office_subtitle ?? '')),
+            'title'    => trim((string) ($row->office_title ?? '')),
+            'address'  => trim((string) ($row->office_address ?? '')),
+            'website'  => trim((string) ($row->office_website ?? '')),
+            'phone'    => trim((string) ($row->office_phone ?? '')),
+            'email'    => trim((string) ($row->office_email ?? '')),
         ];
 
         // 6. Call To Action (Looking for a comfortable home in Kakkanad?)
@@ -211,10 +320,12 @@ class About extends BaseController
             'data'   => [
                 'intro'         => $intro,
                 'network'       => $network,
+                'highlights'    => $highlights,
                 'mission'       => $mission,
                 'specialities'  => $specialities,
-                'neighbourhood' => $neighbourhood,
-                'cta'           => $cta,
+                'neighbourhood'  => $neighbourhood,
+                'office_contact' => $officeContact,
+                'cta'            => $cta,
             ],
             // Backward compatibility array
             'intro_list' => [ $intro ],

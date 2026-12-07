@@ -122,7 +122,7 @@
       <div class="d-flex align-items-center justify-content-between mb-4">
         <div>
           <h4 class="fw-bold mb-1">Edit About Us Sections</h4>
-          <p class="text-muted mb-0">Manage content for all 3 sections of the About Us page</p>
+          <p class="text-muted mb-0">Manage content for all sections of the About Us page</p>
         </div>
         <div>
           <a href="<?= base_url(); ?>Admin/About/View" class="btn btn-outline-secondary me-2">Back to Overview</a>
@@ -287,6 +287,103 @@
                   <div id="new_images_preview" class="d-flex flex-wrap gap-2 mt-2"></div>
                 </div>
 
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ======================================================== -->
+        <!-- KEY HIGHLIGHTS & FACILITIES -->
+        <!-- ======================================================== -->
+        <div class="section-card" id="highlights_section">
+          <div class="section-card-header">
+            <span class="section-badge"><i class="bx bx-star" style="font-size:14px;"></i></span>
+            <div>
+              <h5 class="section-title">Key Highlights &amp; Facilities</h5>
+              <small class="text-muted">Highlight cards shown on About Us (Capacity, Accommodation, Amenities, etc.)</small>
+            </div>
+          </div>
+          <div class="section-card-body">
+            <div class="row mb-4">
+              <label class="col-sm-2 col-form-label fw-semibold" for="highlights_subtitle">Tag / Subtitle</label>
+              <div class="col-sm-10">
+                <input type="text" class="form-control" name="highlights_subtitle" id="highlights_subtitle" value="<?= htmlspecialchars($about->highlights_subtitle ?? 'At a Glance') ?>" placeholder="e.g. At a Glance" />
+              </div>
+            </div>
+
+            <div class="row mb-4">
+              <label class="col-sm-2 col-form-label fw-semibold" for="highlights_title">Heading / Title</label>
+              <div class="col-sm-10">
+                <input type="text" class="form-control" name="highlights_title" id="highlights_title" value="<?= htmlspecialchars($about->highlights_title ?? 'Key Highlights & Facilities') ?>" required />
+              </div>
+            </div>
+
+            <hr class="my-4">
+
+            <div class="row mb-2">
+              <label class="col-sm-2 col-form-label fw-semibold">Highlight Cards</label>
+              <div class="col-sm-10">
+                <p class="text-muted small mb-3">Add or edit the highlight cards. Put multiple items on separate lines in <strong>Details / Points</strong> to display them as checklist bullets.</p>
+
+                <div id="highlights_container" class="d-flex flex-column gap-3 mb-3">
+                  <?php
+                    $hlList = !empty($about->highlights_items) ? json_decode($about->highlights_items, true) : [];
+                    if (empty($hlList) || !is_array($hlList)) {
+                      $hlList = [
+                        ['label' => 'Capacity', 'value' => '250 Residents', 'icon' => 'Users', 'detail' => 'Working Women & Students'],
+                        ['label' => 'Accommodation', 'value' => 'Fully Furnished Rooms', 'icon' => 'BedDouble', 'detail' => 'A/C & Non-A/C Rooms'],
+                        ['label' => 'Amenities', 'value' => 'Modern Living Essentials', 'icon' => 'Sparkles', 'detail' => "High-Speed Elevator\nImported Furniture\nHigh-Speed Wi-Fi\nHygienic Dining"],
+                      ];
+                    }
+
+                    foreach ($hlList as $hIdx => $hl) {
+                      $hLabel  = is_array($hl) ? ($hl['label'] ?? '') : '';
+                      $hValue  = is_array($hl) ? ($hl['value'] ?? '') : '';
+                      $hIcon   = is_array($hl) ? ($hl['icon'] ?? 'Sparkles') : 'Sparkles';
+                      $hDetail = is_array($hl) ? ($hl['detail'] ?? '') : '';
+                  ?>
+                    <div class="p-3 border rounded bg-light position-relative highlight-item-card">
+                      <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="badge bg-label-primary">Highlight #<span class="hl-num"><?= $hIdx + 1 ?></span></span>
+                        <button type="button" class="btn btn-outline-danger btn-sm p-1 rounded-circle" style="width:28px; height:28px; display:flex; align-items:center; justify-content:center;" onclick="this.closest('.highlight-item-card').remove(); renumberHighlightCards();" title="Remove Highlight">
+                          <i class="bx bx-trash" style="font-size:14px;"></i>
+                        </button>
+                      </div>
+                      <div class="row g-2 mb-2">
+                        <div class="col-md-4">
+                          <label class="form-label small mb-1 fw-semibold">Category Label</label>
+                          <input type="text" class="form-control form-control-sm" name="highlight_label[]" value="<?= htmlspecialchars($hLabel) ?>" placeholder="e.g. Capacity" required />
+                        </div>
+                        <div class="col-md-5">
+                          <label class="form-label small mb-1 fw-semibold">Main Heading / Value</label>
+                          <input type="text" class="form-control form-control-sm" name="highlight_value[]" value="<?= htmlspecialchars($hValue) ?>" placeholder="e.g. 250 Residents" required />
+                        </div>
+                        <div class="col-md-3">
+                          <label class="form-label small mb-1 fw-semibold">Icon</label>
+                          <select class="form-select form-select-sm" name="highlight_icon[]">
+                            <option value="Users" <?= $hIcon === 'Users' ? 'selected' : '' ?>>Users (Capacity)</option>
+                            <option value="BedDouble" <?= $hIcon === 'BedDouble' ? 'selected' : '' ?>>BedDouble (Rooms)</option>
+                            <option value="Sparkles" <?= $hIcon === 'Sparkles' ? 'selected' : '' ?>>Sparkles (Amenities)</option>
+                            <option value="Building2" <?= $hIcon === 'Building2' ? 'selected' : '' ?>>Building2 (Building/Lift)</option>
+                            <option value="Wifi" <?= $hIcon === 'Wifi' ? 'selected' : '' ?>>Wifi (Internet)</option>
+                            <option value="Utensils" <?= $hIcon === 'Utensils' ? 'selected' : '' ?>>Utensils (Dining)</option>
+                            <option value="ShieldCheck" <?= $hIcon === 'ShieldCheck' ? 'selected' : '' ?>>ShieldCheck (Security)</option>
+                            <option value="Home" <?= $hIcon === 'Home' ? 'selected' : '' ?>>Home (Accommodation)</option>
+                            <option value="CheckCircle" <?= $hIcon === 'CheckCircle' ? 'selected' : '' ?>>CheckCircle (Highlight)</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div>
+                        <label class="form-label small mb-1 fw-semibold">Details / Points <span class="text-muted fw-normal">(one per line for bullet checklist)</span></label>
+                        <textarea class="form-control form-control-sm" name="highlight_detail[]" rows="3" placeholder="e.g. Working Women &amp; Students"><?= htmlspecialchars($hDetail) ?></textarea>
+                      </div>
+                    </div>
+                  <?php } ?>
+                </div>
+
+                <button type="button" class="btn btn-outline-primary btn-sm" id="addHighlightCardBtn">
+                  <i class="bx bx-plus me-1"></i> Add Another Highlight Card
+                </button>
               </div>
             </div>
           </div>
@@ -497,6 +594,59 @@
         </div>
 
         <!-- ======================================================== -->
+        <!-- OFFICE CONTACT & LOCATION -->
+        <!-- ======================================================== -->
+        <div class="section-card" id="office_contact_section">
+          <div class="section-card-header">
+            <span class="section-badge"><i class="bx bx-map-pin" style="font-size:14px;"></i></span>
+            <div>
+              <h5 class="section-title">Office Contact &amp; Location</h5>
+              <small class="text-muted">Registered office address, website, phone numbers, and email</small>
+            </div>
+          </div>
+          <div class="section-card-body">
+            <div class="row mb-4">
+              <label class="col-sm-2 col-form-label fw-semibold" for="office_subtitle">Tag / Subtitle</label>
+              <div class="col-sm-10">
+                <input type="text" class="form-control" name="office_subtitle" id="office_subtitle" value="<?= htmlspecialchars($about->office_subtitle ?? 'Get in Touch') ?>" placeholder="e.g. Get in Touch" />
+              </div>
+            </div>
+
+            <div class="row mb-4">
+              <label class="col-sm-2 col-form-label fw-semibold" for="office_title">Heading / Title</label>
+              <div class="col-sm-10">
+                <input type="text" class="form-control" name="office_title" id="office_title" value="<?= htmlspecialchars($about->office_title ?? 'Office Contact & Location') ?>" required />
+              </div>
+            </div>
+
+            <div class="row mb-4">
+              <label class="col-sm-2 col-form-label fw-semibold" for="office_address">Address</label>
+              <div class="col-sm-10">
+                <textarea class="form-control" name="office_address" id="office_address" rows="3" placeholder="Enter full office address"><?= htmlspecialchars($about->office_address ?? 'Prathibha Layout, Second Cross Road, Block Panchayath Office Road, Kusumagiri P.O., Kakkanad, Kochi – 682030') ?></textarea>
+              </div>
+            </div>
+
+            <div class="row mb-4">
+              <label class="col-sm-2 col-form-label fw-semibold" for="office_phone">Phone</label>
+              <div class="col-sm-4">
+                <input type="text" class="form-control" name="office_phone" id="office_phone" value="<?= htmlspecialchars($about->office_phone ?? '8129339122 / 7034111368') ?>" placeholder="e.g. 8129339122 / 7034111368" />
+              </div>
+              <label class="col-sm-2 col-form-label fw-semibold" for="office_email">Email</label>
+              <div class="col-sm-4">
+                <input type="email" class="form-control" name="office_email" id="office_email" value="<?= htmlspecialchars($about->office_email ?? 'saiyoojyam@gmail.com') ?>" placeholder="e.g. saiyoojyam@gmail.com" />
+              </div>
+            </div>
+
+            <div class="row mb-2">
+              <label class="col-sm-2 col-form-label fw-semibold" for="office_website">Website</label>
+              <div class="col-sm-10">
+                <input type="text" class="form-control" name="office_website" id="office_website" value="<?= htmlspecialchars($about->office_website ?? 'https://saiyoojyam.com') ?>" placeholder="e.g. https://saiyoojyam.com" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ======================================================== -->
         <!-- SECTION 6: Call To Action (Looking for a comfortable home in Kakkanad?) -->
         <!-- ======================================================== -->
         <div class="section-card" id="cta_section">
@@ -650,6 +800,62 @@
           const cards = document.querySelectorAll('.speciality-item-card');
           cards.forEach((card, idx) => {
             const numEl = card.querySelector('.spec-num');
+            if (numEl) numEl.textContent = idx + 1;
+          });
+        };
+
+        // Highlight Cards Repeater
+        const addHlBtn = document.getElementById('addHighlightCardBtn');
+        if (addHlBtn) {
+          addHlBtn.addEventListener('click', function() {
+            const container = document.getElementById('highlights_container');
+            const count = container.querySelectorAll('.highlight-item-card').length + 1;
+            const div = document.createElement('div');
+            div.className = 'p-3 border rounded bg-light position-relative highlight-item-card';
+            div.innerHTML = `
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <span class="badge bg-label-primary">Highlight #<span class="hl-num">${count}</span></span>
+                <button type="button" class="btn btn-outline-danger btn-sm p-1 rounded-circle" style="width:28px; height:28px; display:flex; align-items:center; justify-content:center;" onclick="this.closest('.highlight-item-card').remove(); renumberHighlightCards();" title="Remove Highlight">
+                  <i class="bx bx-trash" style="font-size:14px;"></i>
+                </button>
+              </div>
+              <div class="row g-2 mb-2">
+                <div class="col-md-4">
+                  <label class="form-label small mb-1 fw-semibold">Category Label</label>
+                  <input type="text" class="form-control form-control-sm" name="highlight_label[]" placeholder="e.g. Capacity" required />
+                </div>
+                <div class="col-md-5">
+                  <label class="form-label small mb-1 fw-semibold">Main Heading / Value</label>
+                  <input type="text" class="form-control form-control-sm" name="highlight_value[]" placeholder="e.g. 250 Residents" required />
+                </div>
+                <div class="col-md-3">
+                  <label class="form-label small mb-1 fw-semibold">Icon</label>
+                  <select class="form-select form-select-sm" name="highlight_icon[]">
+                    <option value="Users">Users (Capacity)</option>
+                    <option value="BedDouble">BedDouble (Rooms)</option>
+                    <option value="Sparkles">Sparkles (Amenities)</option>
+                    <option value="Building2">Building2 (Building/Lift)</option>
+                    <option value="Wifi">Wifi (Internet)</option>
+                    <option value="Utensils">Utensils (Dining)</option>
+                    <option value="ShieldCheck">ShieldCheck (Security)</option>
+                    <option value="Home">Home (Accommodation)</option>
+                    <option value="CheckCircle">CheckCircle (Highlight)</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label class="form-label small mb-1 fw-semibold">Details / Points <span class="text-muted fw-normal">(one per line for bullet checklist)</span></label>
+                <textarea class="form-control form-control-sm" name="highlight_detail[]" rows="3" placeholder="e.g. Working Women &amp; Students"></textarea>
+              </div>
+            `;
+            container.appendChild(div);
+          });
+        }
+
+        window.renumberHighlightCards = function() {
+          const cards = document.querySelectorAll('.highlight-item-card');
+          cards.forEach((card, idx) => {
+            const numEl = card.querySelector('.hl-num');
             if (numEl) numEl.textContent = idx + 1;
           });
         };

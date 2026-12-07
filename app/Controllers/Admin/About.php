@@ -52,6 +52,15 @@ class About extends BaseController
             'specialities_subtitle'     => 'VARCHAR(255) NULL',
             'specialities_title'        => 'VARCHAR(255) NULL',
             'specialities_items'        => 'LONGTEXT NULL',
+            'highlights_subtitle'       => 'VARCHAR(255) NULL',
+            'highlights_title'          => 'VARCHAR(255) NULL',
+            'highlights_items'          => 'LONGTEXT NULL',
+            'office_subtitle'           => 'VARCHAR(255) NULL',
+            'office_title'              => 'VARCHAR(255) NULL',
+            'office_address'            => 'TEXT NULL',
+            'office_website'            => 'VARCHAR(255) NULL',
+            'office_phone'              => 'VARCHAR(255) NULL',
+            'office_email'              => 'VARCHAR(255) NULL',
             'neighbourhood_subtitle'    => 'VARCHAR(255) NULL',
             'neighbourhood_title'       => 'VARCHAR(255) NULL',
             'neighbourhood_description' => 'TEXT NULL',
@@ -70,6 +79,27 @@ class About extends BaseController
                 $db->query("ALTER TABLE `saiyoojyam_about` ADD COLUMN `{$colName}` {$colDef};");
             }
         }
+
+        $defaultHighlights = [
+            [
+                'label'  => 'Capacity',
+                'value'  => '250 Residents',
+                'detail' => 'Working Women & Students',
+                'icon'   => 'Users',
+            ],
+            [
+                'label'  => 'Accommodation',
+                'value'  => 'Fully Furnished Rooms',
+                'detail' => 'A/C & Non-A/C Rooms',
+                'icon'   => 'BedDouble',
+            ],
+            [
+                'label'  => 'Amenities',
+                'value'  => 'Modern Living Essentials',
+                'detail' => "High-Speed Elevator\nImported Furniture\nHigh-Speed Wi-Fi\nHygienic Dining",
+                'icon'   => 'Sparkles',
+            ],
+        ];
 
         $defaultSpecialities = [
             [
@@ -114,6 +144,15 @@ class About extends BaseController
                 'specialities_subtitle'     => 'Why Residents Trust Us',
                 'specialities_title'        => 'Specialities',
                 'specialities_items'        => json_encode($defaultSpecialities),
+                'highlights_subtitle'       => 'At a Glance',
+                'highlights_title'          => 'Key Highlights & Facilities',
+                'highlights_items'          => json_encode($defaultHighlights),
+                'office_subtitle'           => 'Get in Touch',
+                'office_title'              => 'Office Contact & Location',
+                'office_address'            => 'Prathibha Layout, Second Cross Road, Block Panchayath Office Road, Kusumagiri P.O., Kakkanad, Kochi – 682030',
+                'office_website'            => 'https://saiyoojyam.com',
+                'office_phone'              => '8129339122 / 7034111368',
+                'office_email'              => 'saiyoojyam@gmail.com',
                 'neighbourhood_subtitle'    => 'Prime Location',
                 'neighbourhood_title'       => 'Neighbourhood Facilities',
                 'neighbourhood_description' => $defaultNeighbourhoodDesc,
@@ -147,6 +186,19 @@ class About extends BaseController
                 $updateDefaults['specialities_subtitle'] = 'Why Residents Trust Us';
                 $updateDefaults['specialities_title']    = 'Specialities';
                 $updateDefaults['specialities_items']    = json_encode($defaultSpecialities);
+            }
+            if (empty($row->highlights_title)) {
+                $updateDefaults['highlights_subtitle'] = 'At a Glance';
+                $updateDefaults['highlights_title']    = 'Key Highlights & Facilities';
+                $updateDefaults['highlights_items']    = json_encode($defaultHighlights);
+            }
+            if (empty($row->office_title)) {
+                $updateDefaults['office_subtitle'] = 'Get in Touch';
+                $updateDefaults['office_title']    = 'Office Contact & Location';
+                $updateDefaults['office_address']  = 'Prathibha Layout, Second Cross Road, Block Panchayath Office Road, Kusumagiri P.O., Kakkanad, Kochi – 682030';
+                $updateDefaults['office_website']  = 'https://saiyoojyam.com';
+                $updateDefaults['office_phone']    = '8129339122 / 7034111368';
+                $updateDefaults['office_email']    = 'saiyoojyam@gmail.com';
             }
             if (empty($row->neighbourhood_title)) {
                 $updateDefaults['neighbourhood_subtitle']    = 'Prime Location';
@@ -309,6 +361,27 @@ class About extends BaseController
                 }
             }
 
+            // Key Highlights & Facilities
+            $hlLabels  = $this->request->getPost('highlight_label') ?? [];
+            $hlValues  = $this->request->getPost('highlight_value') ?? [];
+            $hlIcons   = $this->request->getPost('highlight_icon') ?? [];
+            $hlDetails = $this->request->getPost('highlight_detail') ?? [];
+            $hlList = [];
+            if (!empty($hlLabels) && is_array($hlLabels)) {
+                for ($h = 0; $h < count($hlLabels); $h++) {
+                    $lbl = trim($hlLabels[$h] ?? '');
+                    $val = trim($hlValues[$h] ?? '');
+                    if ($lbl !== '' || $val !== '') {
+                        $hlList[] = [
+                            'label'  => $lbl,
+                            'value'  => $val,
+                            'icon'   => trim($hlIcons[$h] ?? 'Sparkles'),
+                            'detail' => trim($hlDetails[$h] ?? ''),
+                        ];
+                    }
+                }
+            }
+
             $update_data = [
                 // Section 1: Saiyoojyam Ladies Hostels
                 'about_subtitle'            => $this->request->getPost('about_subtitle'),
@@ -335,11 +408,24 @@ class About extends BaseController
                 'specialities_title'        => $this->request->getPost('specialities_title'),
                 'specialities_items'        => json_encode($specList),
 
+                // Key Highlights & Facilities
+                'highlights_subtitle'       => $this->request->getPost('highlights_subtitle'),
+                'highlights_title'          => $this->request->getPost('highlights_title'),
+                'highlights_items'          => json_encode($hlList),
+
                 // Section 5: Neighbourhood Facilities
                 'neighbourhood_subtitle'    => $this->request->getPost('neighbourhood_subtitle'),
                 'neighbourhood_title'       => $this->request->getPost('neighbourhood_title'),
                 'neighbourhood_description' => $this->request->getPost('neighbourhood_description'),
                 'neighbourhood_landmarks'   => $this->request->getPost('neighbourhood_landmarks'),
+
+                // Office Contact & Location
+                'office_subtitle'           => $this->request->getPost('office_subtitle'),
+                'office_title'              => $this->request->getPost('office_title'),
+                'office_address'            => $this->request->getPost('office_address'),
+                'office_website'            => $this->request->getPost('office_website'),
+                'office_phone'              => $this->request->getPost('office_phone'),
+                'office_email'              => $this->request->getPost('office_email'),
 
                 // Section 6: Call To Action
                 'cta_title'                   => $this->request->getPost('cta_title'),

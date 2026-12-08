@@ -195,6 +195,7 @@
                   <div class="card">
                     <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
                       <h5 class="mb-0">Add Inmates</h5>
+                      <?php if (false): ?>
                       <div class="d-flex align-items-center gap-2">
                         <button type="button" class="btn btn-success btn-sm d-flex align-items-center gap-1 shadow-sm" data-bs-toggle="modal" data-bs-target="#importExcelModal">
                           <i class="bx bx-file me-1"></i> Import Excel / CSV
@@ -203,6 +204,7 @@
                           <i class="bx bx-download me-1"></i> Sample Template
                         </a>
                       </div>
+                      <?php endif; ?>
                     </div>
                     <div class="card-body">
                       <form id="add_form" enctype="multipart/form-data">

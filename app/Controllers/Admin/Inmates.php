@@ -342,10 +342,12 @@ class Inmates extends BaseController
                 }
             }
 
+            $rawAge = trim((string)$this->request->getPost('inmates_age'));
+
             $data = [
                 
                 'inmates_name'             => $this->request->getPost('inmates_name'),
-                'inmates_age'              => $this->request->getPost('inmates_age'),
+                'inmates_age'              => ($rawAge !== '' && is_numeric($rawAge)) ? (int)$rawAge : 0,
                 'inmates_building'         => $buildingId,
                 'inmates_room_type'        => $roomTypeId,
                 'inmates_rooms'            => $roomId,
@@ -3290,7 +3292,7 @@ $joins = array(
 
         $headers = [
             'A1' => 'Full Name *',
-            'B1' => 'Age *',
+            'B1' => 'Age',
             'C1' => 'Phone Number *',
             'D1' => 'WhatsApp Number',
             'E1' => 'Email',
@@ -3427,7 +3429,7 @@ $joins = array(
 
         $instructions = [
             ['Full Name', 'Required', 'Resident full name.'],
-            ['Age', 'Required', 'Age in years (e.g., 22).'],
+            ['Age', 'Optional', 'Age in years (e.g., 22). Leave blank if not available.'],
             ['Phone Number', 'Required', 'Mobile number.'],
             ['WhatsApp Number', 'Optional', 'If left blank, will automatically use Phone Number.'],
             ['Email', 'Optional', 'Must be a valid email. Unique among active residents.'],
@@ -3496,6 +3498,122 @@ $joins = array(
         $skipDuplicates = ($this->request->getPost('skip_duplicates') == '1');
         $ignoreCapacity = ($this->request->getPost('ignore_capacity') == '1');
 
+        $normalize = static function ($value): string {
+            return strtolower(preg_replace('/\s+/', ' ', trim((string)$value)));
+        };
+
+        $colMap = [
+            'name'             => 0,
+            'age'              => 1,
+            'phone'            => 2,
+            'whatsapp'         => 3,
+            'email'            => 4,
+            'building'         => 5,
+            'room'             => 6,
+            'room_type'        => null,
+            'join_date'        => 7,
+            'duration'         => 8,
+            'checkout_date'    => 9,
+            'work'             => 10,
+            'caution_deposit'  => null,
+            'guardian_name'    => 11,
+            'relation'         => 12,
+            'guardian_contact' => 13,
+        ];
+
+        $detectHeadersInRow = static function (array $row) use ($colMap, $normalize): array {
+            $map = array_fill_keys(array_keys($colMap), null);
+            $matchedCount = 0;
+
+            foreach ($row as $cIdx => $cVal) {
+                $colName = $normalize($cVal);
+                if ($colName === '') continue;
+
+                // Check specific/prefixed columns BEFORE generic 'building' / 'room' / 'name' / 'phone' / 'age'
+                if ((str_contains($colName, 'guardian') || str_contains($colName, 'parent') || str_contains($colName, 'emergency')) && (str_contains($colName, 'contact') || str_contains($colName, 'phone') || str_contains($colName, 'mobile') || str_contains($colName, 'number'))) {
+                    $map['guardian_contact'] = $cIdx;
+                    $matchedCount++;
+                } elseif ((str_contains($colName, 'guardian') || str_contains($colName, 'parent')) && str_contains($colName, 'name')) {
+                    $map['guardian_name'] = $cIdx;
+                    $matchedCount++;
+                } elseif (str_contains($colName, 'relation')) {
+                    $map['relation'] = $cIdx;
+                    $matchedCount++;
+                } elseif ((str_contains($colName, 'building') || str_contains($colName, 'room')) && str_contains($colName, 'type') || str_contains($colName, 'sharing')) {
+                    $map['room_type'] = $cIdx;
+                    $matchedCount++;
+                } elseif ((str_contains($colName, 'building') || str_contains($colName, 'hostel') || str_contains($colName, 'property')) && !preg_match('/\b(resident|residents|inmate|inmates|student|students|hosteler|hostelers|hostelite|hostelites|member|members)\b/', $colName)) {
+                    $map['building'] = $cIdx;
+                    $matchedCount++;
+                } elseif (str_contains($colName, 'room') && !str_contains($colName, 'type') && !str_contains($colName, 'roommate')) {
+                    $map['room'] = $cIdx;
+                    $matchedCount++;
+                } elseif (str_contains($colName, 'caution') || str_contains($colName, 'deposit')) {
+                    $map['caution_deposit'] = $cIdx;
+                    $matchedCount++;
+                } elseif (str_contains($colName, 'work') || str_contains($colName, 'college') || str_contains($colName, 'institute') || str_contains($colName, 'company')) {
+                    $map['work'] = $cIdx;
+                    $matchedCount++;
+                } elseif (str_contains($colName, 'whatsapp') || str_contains($colName, 'whats app')) {
+                    $map['whatsapp'] = $cIdx;
+                    $matchedCount++;
+                } elseif (str_contains($colName, 'email') || str_contains($colName, 'e-mail') || (str_contains($colName, 'mail') && !str_contains($colName, 'address'))) {
+                    $map['email'] = $cIdx;
+                    $matchedCount++;
+                } elseif (str_contains($colName, 'join') || str_contains($colName, 'check in') || str_contains($colName, 'check_in') || str_contains($colName, 'admission date')) {
+                    $map['join_date'] = $cIdx;
+                    $matchedCount++;
+                } elseif (str_contains($colName, 'duration') || str_contains($colName, 'stay')) {
+                    $map['duration'] = $cIdx;
+                    $matchedCount++;
+                } elseif (str_contains($colName, 'checkout') || str_contains($colName, 'check out') || str_contains($colName, 'check_out')) {
+                    $map['checkout_date'] = $cIdx;
+                    $matchedCount++;
+                } elseif (preg_match('/\bage\b/', $colName)) {
+                    $map['age'] = $cIdx;
+                    $matchedCount++;
+                } elseif (str_contains($colName, 'phone') || str_contains($colName, 'mobile') || str_contains($colName, 'contact')) {
+                    $map['phone'] = $cIdx;
+                    $matchedCount++;
+                } elseif (str_contains($colName, 'name') || preg_match('/\b(resident|residents|inmate|inmates|student|students|tenant|tenants|guest|guests|member|members|occupant|occupants|hosteler|hostelers|hostelite|hostelites|candidate|applicant|person|customer|client|boarder|user)\b/', $colName)) {
+                    if ($map['name'] === null || str_contains($colName, 'full name') || str_contains($colName, 'resident') || str_contains($colName, 'inmate')) {
+                        $map['name'] = $cIdx;
+                    }
+                    $matchedCount++;
+                }
+            }
+
+            return ['map' => $map, 'count' => $matchedCount];
+        };
+
+        $readSheetRows = static function (\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet, ?int $maxRows = null): array {
+            $highestRow = $sheet->getHighestDataRow();
+            if ($maxRows !== null) {
+                $highestRow = min($highestRow, $maxRows);
+            }
+            $highestColumn = $sheet->getHighestDataColumn();
+            $highestColumnIndex = min(100, \PhpOffice\PhpSpreadsheet\Cell\Coordinate::columnIndexFromString($highestColumn));
+
+            $rows = [];
+            for ($row = 1; $row <= $highestRow; $row++) {
+                $rowData = [];
+                for ($col = 1; $col <= $highestColumnIndex; $col++) {
+                    $cell = $sheet->getCell([$col, $row]);
+                    $val = $cell->getValue();
+
+                    if (\PhpOffice\PhpSpreadsheet\Shared\Date::isDateTime($cell)) {
+                        try {
+                            $dateObj = \PhpOffice\PhpSpreadsheet\Shared\Date::excelToDateTimeObject($val);
+                            $val = $dateObj->format('Y-m-d');
+                        } catch (\Throwable $e) {}
+                    }
+                    $rowData[] = $val;
+                }
+                $rows[] = $rowData;
+            }
+            return $rows;
+        };
+
         $tempPath = $file->getTempName();
         $rawRows = [];
 
@@ -3516,28 +3634,44 @@ $joins = array(
                 $reader = \PhpOffice\PhpSpreadsheet\IOFactory::createReaderForFile($tempPath);
                 $reader->setReadDataOnly(false);
                 $spreadsheet = $reader->load($tempPath);
-                $sheet = $spreadsheet->getActiveSheet();
 
-                $highestRow = $sheet->getHighestRow();
-                $highestColumn = $sheet->getHighestColumn();
-                $highestColumnIndex = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::columnIndexFromString($highestColumn);
+                // Pick the best sheet containing resident data (preferring active sheet if it has a Name column)
+                $activeIndex = $spreadsheet->getActiveSheetIndex();
+                $selectedSheet = $spreadsheet->getActiveSheet();
+                $bestScore = -1;
+                $bestHasName = false;
 
-                for ($row = 1; $row <= $highestRow; $row++) {
-                    $rowData = [];
-                    for ($col = 1; $col <= $highestColumnIndex; $col++) {
-                        $cell = $sheet->getCell([$col, $row]);
-                        $val = $cell->getValue();
-
-                        if (\PhpOffice\PhpSpreadsheet\Shared\Date::isDateTime($cell)) {
-                            try {
-                                $dateObj = \PhpOffice\PhpSpreadsheet\Shared\Date::excelToDateTimeObject($val);
-                                $val = $dateObj->format('Y-m-d');
-                            } catch (\Throwable $e) {}
-                        }
-                        $rowData[] = $val;
+                foreach ($spreadsheet->getAllSheets() as $sIdx => $candidateSheet) {
+                    $titleLower = strtolower(trim($candidateSheet->getTitle()));
+                    if (str_contains($titleLower, 'reference') || str_contains($titleLower, 'instruction')) {
+                        continue;
                     }
-                    $rawRows[] = $rowData;
+                    $previewRows = $readSheetRows($candidateSheet, 5);
+                    if (empty($previewRows)) continue;
+
+                    $sheetBestCount = 0;
+                    $sheetHasName = false;
+                    foreach ($previewRows as $pRow) {
+                        $det = $detectHeadersInRow($pRow);
+                        if ($det['count'] > $sheetBestCount || ($det['count'] === $sheetBestCount && $det['map']['name'] !== null && !$sheetHasName)) {
+                            $sheetBestCount = $det['count'];
+                            $sheetHasName = ($det['map']['name'] !== null);
+                        }
+                    }
+
+                    $isActive = ($sIdx === $activeIndex);
+                    if (
+                        ($sheetHasName && !$bestHasName) ||
+                        ($sheetHasName === $bestHasName && $sheetBestCount > $bestScore) ||
+                        ($sheetHasName === $bestHasName && $sheetBestCount === $bestScore && $isActive)
+                    ) {
+                        $bestHasName = $sheetHasName;
+                        $bestScore = $sheetBestCount;
+                        $selectedSheet = $candidateSheet;
+                    }
                 }
+
+                $rawRows = $readSheetRows($selectedSheet);
             }
         } catch (\Throwable $e) {
             return $this->response->setJSON([
@@ -3561,91 +3695,86 @@ $joins = array(
 
         // Building maps
         $buildingMap = [];
+        $buildingNameById = [];
         foreach ($buildings as $b) {
             $buildingMap[(int)$b->building_id] = $b;
-            $cleanName = strtolower(trim($b->building_name));
-            $buildingMap[$cleanName] = $b;
+            $buildingNameById[(int)$b->building_id] = $b->building_name;
+            $buildingMap[$normalize($b->building_name)] = $b;
             if (!empty($b->building_slug)) {
-                $buildingMap[strtolower(trim($b->building_slug))] = $b;
+                $buildingMap[$normalize($b->building_slug)] = $b;
             }
+        }
+
+        // Room Type maps
+        $roomTypeMapById = [];
+        $roomTypeMapByBuildingAndName = [];
+        $roomTypesByBuilding = [];
+        foreach ($roomTypes as $rt) {
+            $roomTypeMapById[(int)$rt->room_type_id] = $rt;
+            $rtBId = (int)$rt->room_type_building_id;
+            $roomTypeMapByBuildingAndName[$rtBId . '_' . $normalize($rt->room_type_name)] = $rt;
+            $roomTypesByBuilding[$rtBId][] = $rt;
         }
 
         // Room maps
         $roomMapById = [];
         $roomMapByBuildingAndName = [];
+        $roomMapByName = [];
         foreach ($rooms as $r) {
             $roomMapById[(int)$r->rooms_id] = $r;
-            $key = (int)$r->rooms_building . '_' . strtolower(trim($r->rooms_name));
+            $normRName = $normalize($r->rooms_name);
+            $key = (int)$r->rooms_building . '_' . $normRName;
             $roomMapByBuildingAndName[$key] = $r;
-        }
-
-        // Header detection
-        $headerRow = array_shift($rawRows);
-        $colMap = [
-            'name'             => 0,
-            'age'              => 1,
-            'phone'            => 2,
-            'whatsapp'         => 3,
-            'email'            => 4,
-            'building'         => 5,
-            'room'             => 6,
-            'join_date'        => 7,
-            'duration'         => 8,
-            'checkout_date'    => 9,
-            'work'             => 10,
-            'guardian_name'    => 11,
-            'relation'         => 12,
-            'guardian_contact' => 13,
-        ];
-
-        $hasDetectedHeader = false;
-        foreach ($headerRow as $cIdx => $cVal) {
-            $colName = strtolower(trim((string)$cVal));
-            if (empty($colName)) continue;
-
-            if (str_contains($colName, 'name') && !str_contains($colName, 'guardian') && !str_contains($colName, 'building') && !str_contains($colName, 'room')) {
-                $colMap['name'] = $cIdx;
-                $hasDetectedHeader = true;
-            } elseif ($colName === 'age' || str_contains($colName, 'age')) {
-                $colMap['age'] = $cIdx;
-                $hasDetectedHeader = true;
-            } elseif (str_contains($colName, 'whatsapp') || str_contains($colName, 'whats app')) {
-                $colMap['whatsapp'] = $cIdx;
-                $hasDetectedHeader = true;
-            } elseif (str_contains($colName, 'phone') || str_contains($colName, 'mobile') || str_contains($colName, 'contact') && !str_contains($colName, 'guardian')) {
-                $colMap['phone'] = $cIdx;
-                $hasDetectedHeader = true;
-            } elseif (str_contains($colName, 'email') || str_contains($colName, 'mail')) {
-                $colMap['email'] = $cIdx;
-                $hasDetectedHeader = true;
-            } elseif (str_contains($colName, 'building') || str_contains($colName, 'hostel')) {
-                $colMap['building'] = $cIdx;
-                $hasDetectedHeader = true;
-            } elseif (str_contains($colName, 'room') && !str_contains($colName, 'type')) {
-                $colMap['room'] = $cIdx;
-                $hasDetectedHeader = true;
-            } elseif (str_contains($colName, 'join') || str_contains($colName, 'check in') || str_contains($colName, 'check_in') || str_contains($colName, 'admission date')) {
-                $colMap['join_date'] = $cIdx;
-                $hasDetectedHeader = true;
-            } elseif (str_contains($colName, 'duration') || str_contains($colName, 'stay')) {
-                $colMap['duration'] = $cIdx;
-                $hasDetectedHeader = true;
-            } elseif (str_contains($colName, 'checkout') || str_contains($colName, 'check out') || str_contains($colName, 'check_out')) {
-                $colMap['checkout_date'] = $cIdx;
-                $hasDetectedHeader = true;
-            } elseif (str_contains($colName, 'work') || str_contains($colName, 'college') || str_contains($colName, 'institute') || str_contains($colName, 'company')) {
-                $colMap['work'] = $cIdx;
-            } elseif (str_contains($colName, 'guardian') && str_contains($colName, 'name') || str_contains($colName, 'parent')) {
-                $colMap['guardian_name'] = $cIdx;
-            } elseif (str_contains($colName, 'relation')) {
-                $colMap['relation'] = $cIdx;
-            } elseif ((str_contains($colName, 'guardian') || str_contains($colName, 'emergency')) && (str_contains($colName, 'contact') || str_contains($colName, 'phone') || str_contains($colName, 'number'))) {
-                $colMap['guardian_contact'] = $cIdx;
+            if ($normRName !== '') {
+                $roomMapByName[$normRName] = $r;
             }
         }
 
-        if (!$hasDetectedHeader && is_numeric($headerRow[$colMap['age']] ?? '')) {
-            array_unshift($rawRows, $headerRow);
+        // Header detection (scan first few non-empty rows in case Row 1 is a title row)
+        $headerRowIdx = 0;
+        $bestHeader = $detectHeadersInRow($rawRows[0]);
+        $scanLimit = min(5, count($rawRows));
+        for ($idx = 1; $idx < $scanLimit; $idx++) {
+            $candidate = $detectHeadersInRow($rawRows[$idx]);
+            if ($candidate['count'] > $bestHeader['count']) {
+                $bestHeader = $candidate;
+                $headerRowIdx = $idx;
+            }
+        }
+
+        $hasDetectedHeader = ($bestHeader['count'] > 0);
+        if ($hasDetectedHeader) {
+            $colMap = $bestHeader['map'];
+            $detectedHeaderLabels = [];
+            foreach ($rawRows[$headerRowIdx] as $hIdx => $hVal) {
+                $hTxt = trim((string)$hVal);
+                if ($hTxt !== '') {
+                    $colLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($hIdx + 1);
+                    $detectedHeaderLabels[] = "{$colLetter}: '{$hTxt}'";
+                }
+            }
+
+            if ($colMap['name'] === null) {
+                $foundStr = !empty($detectedHeaderLabels) ? implode(', ', $detectedHeaderLabels) : 'none';
+                return $this->response->setJSON([
+                    'status'         => false,
+                    'message'        => "Could not find a 'Full Name' / 'Name' column in your spreadsheet. Found columns: [{$foundStr}]. If you are importing Rooms only, please use Rooms -> Import Excel / CSV.",
+                    'imported_count' => 0,
+                    'skipped_count'  => max(0, count($rawRows) - $headerRowIdx - 1),
+                    'total_rows'     => max(0, count($rawRows) - $headerRowIdx - 1),
+                    'logs'           => []
+                ]);
+            }
+
+            $rawRows = array_slice($rawRows, $headerRowIdx + 1);
+            $startRowNum = $headerRowIdx + 1;
+        } else {
+            $headerRow = array_shift($rawRows);
+            $startRowNum = 1;
+            if (is_numeric($headerRow[$colMap['age']] ?? '')) {
+                array_unshift($rawRows, $headerRow);
+                $startRowNum = 0;
+            }
         }
 
         // Preload active/pending inmates from DB for strict duplicate prevention
@@ -3690,58 +3819,88 @@ $joins = array(
         $seenFileNameAndRoom  = [];
         $seenFileNameAndPhone = [];
 
-        $importedCount = 0;
-        $skippedCount  = 0;
-        $logs          = [];
-        $now           = date('Y-m-d H:i:s');
+        $importedCount         = 0;
+        $skippedCount          = 0;
+        $createdBuildingsCount = 0;
+        $createdRoomTypesCount = 0;
+        $createdRoomsCount     = 0;
+        $logs                  = [];
+        $now                   = date('Y-m-d H:i:s');
+        $today                 = date('Y-m-d');
 
-        $rowNum = 1;
+        $inferCapacity = static function (string $rtName): int {
+            if (preg_match('/\b(\d+)\s*share/i', $rtName, $m) || preg_match('/^(\d+)\b/', $rtName, $m)) {
+                return max(1, (int)$m[1]);
+            }
+            if (stripos($rtName, 'single') !== false) return 1;
+            if (stripos($rtName, 'double') !== false || stripos($rtName, 'twin') !== false) return 2;
+            if (stripos($rtName, 'triple') !== false) return 3;
+            return 4;
+        };
+
+        $rowNum = $startRowNum;
         foreach ($rawRows as $row) {
             $rowNum++;
 
             $nonEmpty = array_filter($row, function($v) { return trim((string)$v) !== ''; });
             if (empty($nonEmpty)) continue;
 
-            $name            = trim((string)($row[$colMap['name']] ?? ''));
-            $age             = trim((string)($row[$colMap['age']] ?? ''));
-            $phone           = trim((string)($row[$colMap['phone']] ?? ''));
+            $name            = isset($colMap['name']) ? trim((string)($row[$colMap['name']] ?? '')) : '';
+            $age             = isset($colMap['age']) ? trim((string)($row[$colMap['age']] ?? '')) : '';
+            $phone           = isset($colMap['phone']) ? trim((string)($row[$colMap['phone']] ?? '')) : '';
             $whatsapp        = isset($colMap['whatsapp']) ? trim((string)($row[$colMap['whatsapp']] ?? '')) : '';
             $email           = isset($colMap['email']) ? trim((string)($row[$colMap['email']] ?? '')) : '';
-            $rawBuilding     = isset($colMap['building']) ? trim((string)($row[$colMap['building']] ?? '')) : '';
-            $rawRoom         = isset($colMap['room']) ? trim((string)($row[$colMap['room']] ?? '')) : '';
+            $rawBuilding     = isset($colMap['building']) ? preg_replace('/\s+/', ' ', trim((string)($row[$colMap['building']] ?? ''))) : '';
+            $rawRoom         = isset($colMap['room']) ? preg_replace('/\s+/', ' ', trim((string)($row[$colMap['room']] ?? ''))) : '';
+            $rawRoomType     = ($colMap['room_type'] !== null && isset($row[$colMap['room_type']])) ? preg_replace('/\s+/', ' ', trim((string)$row[$colMap['room_type']])) : '';
             $rawJoinDate     = isset($colMap['join_date']) ? trim((string)($row[$colMap['join_date']] ?? '')) : '';
             $rawDuration     = isset($colMap['duration']) ? trim((string)($row[$colMap['duration']] ?? '')) : '';
             $rawCheckoutDate = isset($colMap['checkout_date']) ? trim((string)($row[$colMap['checkout_date']] ?? '')) : '';
             $work            = isset($colMap['work']) ? trim((string)($row[$colMap['work']] ?? '')) : '';
+            $rawCautionDep   = ($colMap['caution_deposit'] !== null && isset($row[$colMap['caution_deposit']])) ? trim((string)$row[$colMap['caution_deposit']]) : '';
             $guardianName    = isset($colMap['guardian_name']) ? trim((string)($row[$colMap['guardian_name']] ?? '')) : '';
             $relation        = isset($colMap['relation']) ? trim((string)($row[$colMap['relation']] ?? '')) : '';
             $guardianContact = isset($colMap['guardian_contact']) ? trim((string)($row[$colMap['guardian_contact']] ?? '')) : '';
 
-            if (empty($whatsapp)) {
+            if (empty($phone) && !empty($whatsapp)) {
+                $phone = $whatsapp;
+            }
+            if (empty($whatsapp) && !empty($phone)) {
                 $whatsapp = $phone;
             }
 
-            // 1. Validate required fields
-            if ($name === '' || $age === '' || $phone === '') {
+            // 1. Validate required fields (Full Name, Building Name, Room Name)
+            $missingFields = [];
+            if ($name === '')        $missingFields[] = 'Full Name';
+            if ($rawBuilding === '') $missingFields[] = 'Building Name';
+            if ($rawRoom === '')     $missingFields[] = 'Room Name';
+
+            if (!empty($missingFields)) {
                 $skippedCount++;
+                $hint = ($name === '' && $rawBuilding !== '' && $rawRoom !== '')
+                    ? ' (If you are importing Rooms only, please use Rooms -> Import Excel / CSV.)'
+                    : '';
                 $logs[] = [
                     'row'     => $rowNum,
                     'status'  => 'skipped',
-                    'message' => "Row $rowNum: Name, Age, and Phone are required."
+                    'message' => "Row $rowNum: Missing required field(s): " . implode(', ', $missingFields) . '.' . $hint
                 ];
                 continue;
             }
 
-            // Clean age
-            $ageInt = (int)$age;
-            if ($ageInt <= 0 || $ageInt > 120) {
-                $skippedCount++;
-                $logs[] = [
-                    'row'     => $rowNum,
-                    'status'  => 'skipped',
-                    'message' => "Row $rowNum: Invalid age '{$age}' for resident '{$name}'."
-                ];
-                continue;
+            // Clean age (optional: defaults to 0 when blank)
+            $ageInt = 0;
+            if ($age !== '') {
+                if (!is_numeric($age) || (int)$age <= 0 || (int)$age > 120) {
+                    $skippedCount++;
+                    $logs[] = [
+                        'row'     => $rowNum,
+                        'status'  => 'skipped',
+                        'message' => "Row $rowNum: Invalid age '{$age}' for resident '{$name}'."
+                    ];
+                    continue;
+                }
+                $ageInt = (int)$age;
             }
 
             // Validate email format if provided
@@ -3784,8 +3943,8 @@ $joins = array(
                 continue;
             }
 
-            $fileNpKey = $cleanName . '_' . $normPhone10;
-            if (isset($seenFileNameAndPhone[$fileNpKey])) {
+            $fileNpKey = !empty($normPhone10) ? ($cleanName . '_' . $normPhone10) : '';
+            if (!empty($fileNpKey) && isset($seenFileNameAndPhone[$fileNpKey])) {
                 $prevRow = $seenFileNameAndPhone[$fileNpKey];
                 $skippedCount++;
                 $logs[] = [
@@ -3819,8 +3978,8 @@ $joins = array(
                 continue;
             }
 
-            $dbNpKey = $cleanName . '_' . $normPhone10;
-            if (isset($existingNameAndPhone[$dbNpKey])) {
+            $dbNpKey = !empty($normPhone10) ? ($cleanName . '_' . $normPhone10) : '';
+            if (!empty($dbNpKey) && isset($existingNameAndPhone[$dbNpKey])) {
                 $conflict = $existingNameAndPhone[$dbNpKey];
                 $skippedCount++;
                 $logs[] = [
@@ -3831,52 +3990,261 @@ $joins = array(
                 continue;
             }
 
-            // 3. Resolve Building
+            // 3. Resolve Building (or insert if it does not exist)
             $matchedBuilding = null;
-            if (is_numeric($rawBuilding) && isset($buildingMap[(int)$rawBuilding])) {
-                $matchedBuilding = $buildingMap[(int)$rawBuilding];
+            $buildingCreatedNow = false;
+            if (is_numeric($rawBuilding)) {
+                if (isset($buildingMap[(int)$rawBuilding])) {
+                    $matchedBuilding = $buildingMap[(int)$rawBuilding];
+                } else {
+                    $skippedCount++;
+                    $logs[] = [
+                        'row'     => $rowNum,
+                        'status'  => 'skipped',
+                        'message' => "Row $rowNum: Building ID '{$rawBuilding}' could not be found for '{$name}'."
+                    ];
+                    continue;
+                }
             } else {
-                $cleanB = strtolower($rawBuilding);
+                $cleanB = $normalize($rawBuilding);
                 if (isset($buildingMap[$cleanB])) {
                     $matchedBuilding = $buildingMap[$cleanB];
                 } else {
-                    foreach ($buildings as $b) {
-                        if (stripos($b->building_name, $rawBuilding) !== false || stripos($rawBuilding, $b->building_name) !== false) {
-                            $matchedBuilding = $b;
-                            break;
-                        }
+                    $bSlug = $this->common_model->CreateSlug($rawBuilding, 'building_slug', 'saiyoojyam_building');
+                    $newBuildingData = [
+                        'building_name'            => $rawBuilding,
+                        'building_slug'            => $bSlug,
+                        'building_admission_fees'  => 0.00,
+                        'building_caution_deposit' => 0.00,
+                        'building_created_at'      => $today,
+                        'building_updated_at'      => $today,
+                    ];
+
+                    try {
+                        $newBuildingId = $this->common_model->InsertData('saiyoojyam_building', $newBuildingData);
+                    } catch (\Throwable $bEx) {
+                        $skippedCount++;
+                        $logs[] = [
+                            'row'     => $rowNum,
+                            'status'  => 'skipped',
+                            'message' => "Row $rowNum: Failed to create Building '{$rawBuilding}' for '{$name}': " . $bEx->getMessage()
+                        ];
+                        continue;
+                    }
+
+                    if ($newBuildingId && is_numeric($newBuildingId)) {
+                        $matchedBuilding = (object)[
+                            'building_id'              => (int)$newBuildingId,
+                            'building_name'            => $rawBuilding,
+                            'building_slug'            => $bSlug,
+                            'building_admission_fees'  => 0.00,
+                            'building_caution_deposit' => 0.00,
+                        ];
+                        $buildingMap[(int)$newBuildingId] = $matchedBuilding;
+                        $buildingMap[$cleanB] = $matchedBuilding;
+                        $buildingMap[$normalize($bSlug)] = $matchedBuilding;
+                        $buildingNameById[(int)$newBuildingId] = $rawBuilding;
+                        $buildings[] = $matchedBuilding;
+                        $createdBuildingsCount++;
+                        $buildingCreatedNow = true;
+                    } else {
+                        $skippedCount++;
+                        $logs[] = [
+                            'row'     => $rowNum,
+                            'status'  => 'skipped',
+                            'message' => "Row $rowNum: Could not create Building '{$rawBuilding}' for '{$name}'."
+                        ];
+                        continue;
                     }
                 }
             }
 
-            if (!$matchedBuilding) {
-                $skippedCount++;
-                $logs[] = [
-                    'row'     => $rowNum,
-                    'status'  => 'skipped',
-                    'message' => "Row $rowNum: Building '{$rawBuilding}' could not be matched for '{$name}'."
-                ];
-                continue;
-            }
-
             $bId = (int)$matchedBuilding->building_id;
 
-            // 4. Resolve Room
+            // 4. Resolve Room (or create Room Type + Room if they do not exist)
             $matchedRoom = null;
-            if (is_numeric($rawRoom) && isset($roomMapById[(int)$rawRoom])) {
+            $roomTypeCreatedNow = false;
+            $roomCreatedNow = false;
+
+            if (is_numeric($rawRoom) && isset($roomMapById[(int)$rawRoom]) && (int)$roomMapById[(int)$rawRoom]->rooms_building === $bId) {
                 $matchedRoom = $roomMapById[(int)$rawRoom];
             } else {
-                $roomKey = $bId . '_' . strtolower($rawRoom);
+                $cleanRoom = $normalize($rawRoom);
+                $roomKey = $bId . '_' . $cleanRoom;
+
                 if (isset($roomMapByBuildingAndName[$roomKey])) {
                     $matchedRoom = $roomMapByBuildingAndName[$roomKey];
+                } elseif (isset($roomMapByName[$cleanRoom])) {
+                    $conflictRoom = $roomMapByName[$cleanRoom];
+                    $conflictBName = $buildingNameById[(int)$conflictRoom->rooms_building] ?? 'Another Building';
+                    $skippedCount++;
+                    $logs[] = [
+                        'row'     => $rowNum,
+                        'status'  => 'skipped',
+                        'message' => "Row $rowNum: Room '{$rawRoom}' already exists in building '{$conflictBName}' (cannot duplicate in '{$matchedBuilding->building_name}') for '{$name}'."
+                    ];
+                    continue;
                 } else {
-                    foreach ($rooms as $r) {
-                        if ((int)$r->rooms_building === $bId) {
-                            if (strcasecmp($r->rooms_name, $rawRoom) === 0 || stripos($r->rooms_name, $rawRoom) !== false || stripos($rawRoom, $r->rooms_name) !== false) {
-                                $matchedRoom = $r;
-                                break;
+                    // Ensure a Room Type exists for this Building
+                    $matchedRoomType = null;
+                    if ($rawRoomType !== '') {
+                        if (is_numeric($rawRoomType) && isset($roomTypeMapById[(int)$rawRoomType]) && (int)$roomTypeMapById[(int)$rawRoomType]->room_type_building_id === $bId) {
+                            $matchedRoomType = $roomTypeMapById[(int)$rawRoomType];
+                        } else {
+                            $cleanRt = $normalize($rawRoomType);
+                            $rtKey = $bId . '_' . $cleanRt;
+                            if (isset($roomTypeMapByBuildingAndName[$rtKey])) {
+                                $matchedRoomType = $roomTypeMapByBuildingAndName[$rtKey];
+                            } else {
+                                $rtCap = $inferCapacity($rawRoomType);
+                                $rtSlug = $this->common_model->CreateSlug($rawRoomType, 'room_type_slug', 'saiyoojyam_room_type');
+                                $newRtData = [
+                                    'room_type_name'        => $rawRoomType,
+                                    'room_type_capacity'    => $rtCap,
+                                    'room_type_building_id' => $bId,
+                                    'room_type_slug'        => $rtSlug,
+                                    'room_type_created_at'  => $now,
+                                    'room_type_updated_at'  => $now,
+                                ];
+
+                                try {
+                                    $newRtId = $this->common_model->InsertData('saiyoojyam_room_type', $newRtData);
+                                } catch (\Throwable $rtEx) {
+                                    $skippedCount++;
+                                    $logs[] = [
+                                        'row'     => $rowNum,
+                                        'status'  => 'skipped',
+                                        'message' => "Row $rowNum: Failed to create Room Type '{$rawRoomType}' for '{$name}': " . $rtEx->getMessage()
+                                    ];
+                                    continue;
+                                }
+
+                                if ($newRtId && is_numeric($newRtId)) {
+                                    $matchedRoomType = (object)[
+                                        'room_type_id'          => (int)$newRtId,
+                                        'room_type_name'        => $rawRoomType,
+                                        'room_type_capacity'    => $rtCap,
+                                        'room_type_building_id' => $bId,
+                                        'room_type_slug'        => $rtSlug,
+                                    ];
+                                    $roomTypeMapById[(int)$newRtId] = $matchedRoomType;
+                                    $roomTypeMapByBuildingAndName[$rtKey] = $matchedRoomType;
+                                    $roomTypesByBuilding[$bId][] = $matchedRoomType;
+                                    $roomTypes[] = $matchedRoomType;
+                                    $createdRoomTypesCount++;
+                                    $roomTypeCreatedNow = true;
+                                }
                             }
                         }
+                    } else {
+                        if (!empty($roomTypesByBuilding[$bId])) {
+                            $matchedRoomType = $roomTypesByBuilding[$bId][0];
+                        } else {
+                            $defaultRtName = 'Standard';
+                            $defaultRtCap = 4;
+                            $rtKey = $bId . '_' . $normalize($defaultRtName);
+                            if (isset($roomTypeMapByBuildingAndName[$rtKey])) {
+                                $matchedRoomType = $roomTypeMapByBuildingAndName[$rtKey];
+                            } else {
+                                $rtSlug = $this->common_model->CreateSlug($defaultRtName, 'room_type_slug', 'saiyoojyam_room_type');
+                                $newRtData = [
+                                    'room_type_name'        => $defaultRtName,
+                                    'room_type_capacity'    => $defaultRtCap,
+                                    'room_type_building_id' => $bId,
+                                    'room_type_slug'        => $rtSlug,
+                                    'room_type_created_at'  => $now,
+                                    'room_type_updated_at'  => $now,
+                                ];
+
+                                try {
+                                    $newRtId = $this->common_model->InsertData('saiyoojyam_room_type', $newRtData);
+                                } catch (\Throwable $rtEx) {
+                                    $skippedCount++;
+                                    $logs[] = [
+                                        'row'     => $rowNum,
+                                        'status'  => 'skipped',
+                                        'message' => "Row $rowNum: Failed to create default Room Type for '{$name}': " . $rtEx->getMessage()
+                                    ];
+                                    continue;
+                                }
+
+                                if ($newRtId && is_numeric($newRtId)) {
+                                    $matchedRoomType = (object)[
+                                        'room_type_id'          => (int)$newRtId,
+                                        'room_type_name'        => $defaultRtName,
+                                        'room_type_capacity'    => $defaultRtCap,
+                                        'room_type_building_id' => $bId,
+                                        'room_type_slug'        => $rtSlug,
+                                    ];
+                                    $roomTypeMapById[(int)$newRtId] = $matchedRoomType;
+                                    $roomTypeMapByBuildingAndName[$rtKey] = $matchedRoomType;
+                                    $roomTypesByBuilding[$bId][] = $matchedRoomType;
+                                    $roomTypes[] = $matchedRoomType;
+                                    $createdRoomTypesCount++;
+                                    $roomTypeCreatedNow = true;
+                                }
+                            }
+                        }
+                    }
+
+                    if (!$matchedRoomType) {
+                        $skippedCount++;
+                        $logs[] = [
+                            'row'     => $rowNum,
+                            'status'  => 'skipped',
+                            'message' => "Row $rowNum: Could not resolve or create Room Type for room '{$rawRoom}' in '{$matchedBuilding->building_name}'."
+                        ];
+                        continue;
+                    }
+
+                    $newRoomTypeId = (int)$matchedRoomType->room_type_id;
+                    $newRoomCap = !empty($matchedRoomType->room_type_capacity) ? max(1, (int)$matchedRoomType->room_type_capacity) : 4;
+                    $roomSlug = $this->common_model->CreateSlug($rawRoom, 'rooms_slug', 'saiyoojyam_rooms');
+
+                    $newRoomData = [
+                        'rooms_building'         => $bId,
+                        'rooms_type'             => $newRoomTypeId,
+                        'rooms_name'             => $rawRoom,
+                        'rooms_capacity'         => $newRoomCap,
+                        'rooms_ac_type'          => '',
+                        'rooms_description'      => '',
+                        'rooms_features'         => '',
+                        'rooms_image'            => '',
+                        'rooms_slug'             => $roomSlug,
+                        'rooms_meta_title'       => '',
+                        'rooms_meta_description' => '',
+                        'rooms_meta_keyword'     => '',
+                        'rooms_status'           => 'available',
+                        'rooms_created_at'       => $now,
+                        'rooms_updated_at'       => $now,
+                    ];
+
+                    try {
+                        $newRoomId = $this->common_model->InsertData('saiyoojyam_rooms', $newRoomData);
+                    } catch (\Throwable $rEx) {
+                        $skippedCount++;
+                        $logs[] = [
+                            'row'     => $rowNum,
+                            'status'  => 'skipped',
+                            'message' => "Row $rowNum: Failed to create Room '{$rawRoom}' for '{$name}': " . $rEx->getMessage()
+                        ];
+                        continue;
+                    }
+
+                    if ($newRoomId && is_numeric($newRoomId)) {
+                        $matchedRoom = (object)[
+                            'rooms_id'       => (int)$newRoomId,
+                            'rooms_building' => $bId,
+                            'rooms_type'     => $newRoomTypeId,
+                            'rooms_name'     => $rawRoom,
+                            'rooms_capacity' => $newRoomCap,
+                        ];
+                        $roomMapById[(int)$newRoomId] = $matchedRoom;
+                        $roomMapByBuildingAndName[$roomKey] = $matchedRoom;
+                        $roomMapByName[$cleanRoom] = $matchedRoom;
+                        $rooms[] = $matchedRoom;
+                        $createdRoomsCount++;
+                        $roomCreatedNow = true;
                     }
                 }
             }
@@ -3886,7 +4254,7 @@ $joins = array(
                 $logs[] = [
                     'row'     => $rowNum,
                     'status'  => 'skipped',
-                    'message' => "Row $rowNum: Room '{$rawRoom}' not found in building '{$matchedBuilding->building_name}' for '{$name}'."
+                    'message' => "Row $rowNum: Room '{$rawRoom}' could not be resolved or created in building '{$matchedBuilding->building_name}' for '{$name}'."
                 ];
                 continue;
             }
@@ -3976,6 +4344,13 @@ $joins = array(
             $admFee   = $tariff ? (float)$tariff->tariffs_admission_fees : 0.00;
             $cautDep  = $tariff ? (float)$tariff->tariffs_caution_deposit : 0.00;
 
+            if ($rawCautionDep !== '') {
+                $cleanCaution = preg_replace('/[^0-9.]/', '', $rawCautionDep);
+                if ($cleanCaution !== '' && is_numeric($cleanCaution)) {
+                    $cautDep = (float)$cleanCaution;
+                }
+            }
+
             if ($admFee <= 0 || $cautDep <= 0) {
                 if ($admFee <= 0) $admFee = (float)$matchedBuilding->building_admission_fees;
                 if ($cautDep <= 0) $cautDep = (float)$matchedBuilding->building_caution_deposit;
@@ -4051,13 +4426,19 @@ $joins = array(
                 }
 
                 // Register into in-memory collections so later rows in the same spreadsheet cannot duplicate this entry
-                $seenFilePhones[$normPhone10] = $rowNum;
-                $seenFilePhones[$phone] = $rowNum;
+                if (!empty($normPhone10)) {
+                    $seenFilePhones[$normPhone10] = $rowNum;
+                }
+                if (!empty($phone)) {
+                    $seenFilePhones[$phone] = $rowNum;
+                }
                 if (!empty($cleanEmail)) {
                     $seenFileEmails[$cleanEmail] = $rowNum;
                 }
                 $seenFileNameAndRoom[$nrKey] = $rowNum;
-                $seenFileNameAndPhone[$fileNpKey] = $rowNum;
+                if (!empty($fileNpKey)) {
+                    $seenFileNameAndPhone[$fileNpKey] = $rowNum;
+                }
 
                 // Register into database cache so subsequent checks in the loop reflect this newly added resident
                 $inmateStub = (object)[
@@ -4068,19 +4449,31 @@ $joins = array(
                     'inmates_building' => $bId,
                     'inmates_rooms'    => $roomId
                 ];
-                $existingPhones[$normPhone10] = $inmateStub;
-                $existingPhones[$phone] = $inmateStub;
+                if (!empty($normPhone10)) {
+                    $existingPhones[$normPhone10] = $inmateStub;
+                }
+                if (!empty($phone)) {
+                    $existingPhones[$phone] = $inmateStub;
+                }
                 if (!empty($cleanEmail)) {
                     $existingEmails[$cleanEmail] = $inmateStub;
                 }
                 $existingNameAndRoom[$nrKey] = $inmateStub;
-                $existingNameAndPhone[$dbNpKey] = $inmateStub;
+                if (!empty($dbNpKey)) {
+                    $existingNameAndPhone[$dbNpKey] = $inmateStub;
+                }
+
+                $autoNotes = [];
+                if ($buildingCreatedNow) $autoNotes[] = 'New Building created';
+                if ($roomTypeCreatedNow) $autoNotes[] = 'New Room Type created';
+                if ($roomCreatedNow)     $autoNotes[] = 'New Room created';
+                $autoSuffix = !empty($autoNotes) ? ' [' . implode(', ', $autoNotes) . ']' : '';
 
                 $importedCount++;
                 $logs[] = [
                     'row'     => $rowNum,
                     'status'  => 'success',
-                    'message' => "Row $rowNum: Resident '{$name}' imported successfully (Ref: {$uid}, Room: {$matchedRoom->rooms_name}, {$matchedBuilding->building_name})."
+                    'message' => "Row $rowNum: Resident '{$name}' imported successfully (Ref: {$uid}, Room: {$matchedRoom->rooms_name}, {$matchedBuilding->building_name}).{$autoSuffix}"
                 ];
             } else {
                 $skippedCount++;
@@ -4093,15 +4486,23 @@ $joins = array(
         }
 
         $overallStatus = ($importedCount > 0);
-        $message = "Import finished: {$importedCount} resident(s) imported, {$skippedCount} row(s) skipped.";
+        $extraParts = [];
+        if ($createdBuildingsCount > 0) $extraParts[] = "{$createdBuildingsCount} building(s) created";
+        if ($createdRoomTypesCount > 0) $extraParts[] = "{$createdRoomTypesCount} room type(s) created";
+        if ($createdRoomsCount > 0)     $extraParts[] = "{$createdRoomsCount} room(s) created";
+        $extraText = !empty($extraParts) ? ' (' . implode(', ', $extraParts) . ')' : '';
+        $message = "Import finished: {$importedCount} resident(s) imported, {$skippedCount} row(s) skipped{$extraText}.";
 
         return $this->response->setJSON([
-            'status'         => $overallStatus,
-            'message'        => $message,
-            'imported_count' => $importedCount,
-            'skipped_count'  => $skippedCount,
-            'total_rows'     => count($rawRows),
-            'logs'           => $logs
+            'status'                   => $overallStatus,
+            'message'                  => $message,
+            'imported_count'           => $importedCount,
+            'skipped_count'            => $skippedCount,
+            'created_buildings_count'  => $createdBuildingsCount,
+            'created_room_types_count' => $createdRoomTypesCount,
+            'created_rooms_count'      => $createdRoomsCount,
+            'total_rows'               => count($rawRows),
+            'logs'                     => $logs
         ]);
     }
 

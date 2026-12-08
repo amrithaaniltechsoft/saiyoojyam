@@ -1224,6 +1224,7 @@ class Inmates extends BaseController
 
         if ($payAll && !empty($input['months']) && is_array($input['months'])) {
             $paidCount = 0;
+            $totalSettledAmount = 0.0;
             foreach ($input['months'] as $m) {
                 $mKey = is_array($m) ? ($m['month_key'] ?? '') : (string) $m;
                 $mInvId = is_array($m) && isset($m['invoice_id']) ? (int) $m['invoice_id'] : 0;
@@ -1232,8 +1233,20 @@ class Inmates extends BaseController
 
                 if (!empty($mKey)) {
                     $this->settleSingleMonth($db, $inmateId, $mKey, $mAmt, $mInvId, $calcRent);
+                    $totalSettledAmount += $mAmt;
                     $paidCount++;
                 }
+            }
+
+            if ($paidCount > 0 && $totalSettledAmount > 0 && $db->tableExists('saiyoojyam_payments')) {
+                $db->table('saiyoojyam_payments')->insert([
+                    'payments_user_id'    => $inmateId,
+                    'payments_room_id'    => (int) ($inmate->inmates_rooms ?? 0),
+                    'payments_amount'     => $totalSettledAmount,
+                    'payments_date'       => date('Y-m-d'),
+                    'payments_status'     => 'paid',
+                    'payments_created_at' => date('Y-m-d H:i:s'),
+                ]);
             }
 
             return $this->response->setJSON([
@@ -1255,6 +1268,16 @@ class Inmates extends BaseController
         }
 
         $invId = $this->settleSingleMonth($db, $inmateId, $monthKey, $amount, $invoiceId, $calculatedMonthRent);
+        if ($db->tableExists('saiyoojyam_payments')) {
+            $db->table('saiyoojyam_payments')->insert([
+                'payments_user_id'    => $inmateId,
+                'payments_room_id'    => (int) ($inmate->inmates_rooms ?? 0),
+                'payments_amount'     => $amount,
+                'payments_date'       => date('Y-m-d'),
+                'payments_status'     => 'paid',
+                'payments_created_at' => date('Y-m-d H:i:s'),
+            ]);
+        }
         $monthName = date('F Y', strtotime($monthKey));
 
         return $this->response->setJSON([

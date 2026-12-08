@@ -150,6 +150,9 @@ $routes->get('api/inmates/print/(:num)', '\App\Controllers\Api\Inmates::printRec
 $routes->match(['GET', 'POST'], 'Admin/Tariff/Import', '\App\Controllers\Admin\Tariff::Import');
 $routes->get('Admin/Tariff/DownloadSample', '\App\Controllers\Admin\Tariff::DownloadSample');
 
+$routes->match(['GET', 'POST'], 'Admin/Rooms/Import', '\App\Controllers\Admin\Rooms::Import');
+$routes->get('Admin/Rooms/DownloadSample', '\App\Controllers\Admin\Rooms::DownloadSample');
+
 $routes->get('Admin/Building/EditWeb/(:num)', '\App\Controllers\Admin\Building::EditWeb/$1');
 $routes->post('Admin/Building/EditWeb/(:num)', '\App\Controllers\Admin\Building::EditWeb/$1');
 $routes->get('Admin/Building/Deletemore/(:num)', '\App\Controllers\Admin\Building::Deletemore/$1');

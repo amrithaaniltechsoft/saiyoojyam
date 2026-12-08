@@ -21,9 +21,16 @@
                 <!-- Basic Layout -->
                 <div class="col-xxl">
                   <div class="card">
-                    <div class="card-header d-flex align-items-center justify-content-between">
+                    <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
                       <h5 class="mb-0">Add Rooms</h5>
-                      
+                      <div class="d-flex align-items-center gap-2">
+                        <button type="button" class="btn btn-success btn-sm d-flex align-items-center gap-1 shadow-sm" data-bs-toggle="modal" data-bs-target="#importExcelModal">
+                          <i class="bx bx-file me-1"></i> Import Excel / CSV
+                        </button>
+                        <a href="<?php echo base_url('Admin/Rooms/DownloadSample'); ?>" class="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" title="Download Excel template">
+                          <i class="bx bx-download me-1"></i> Sample Template
+                        </a>
+                      </div>
                     </div>
                     <div class="card-body">
                       <form id="add_form">
@@ -100,6 +107,8 @@
             <?= $this->include('admin/includes/footer') ?>
 
             <!-- / Footer -->
+
+            <?= view('admin/includes/rooms_import_modal', ['is_rooms_list_page' => false]) ?>
 
             <script>
               document.addEventListener("DOMContentLoaded", function(event) {

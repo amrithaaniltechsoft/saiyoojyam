@@ -80,7 +80,17 @@
             <div class="container-xxl flex-grow-1 container-p-y">
               <!-- Basic Bootstrap Table -->
               <div class="card">
-                <h5 class="card-header">View Room</h5>
+                <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+                  <h5 class="mb-0">View Room</h5>
+                  <div class="d-flex align-items-center gap-2">
+                    <button type="button" class="btn btn-success btn-sm d-flex align-items-center gap-1 shadow-sm" data-bs-toggle="modal" data-bs-target="#importExcelModal">
+                      <i class="bx bx-file me-1"></i> Import Excel / CSV
+                    </button>
+                    <a href="<?php echo base_url('Admin/Rooms/DownloadSample'); ?>" class="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" title="Download Excel template">
+                      <i class="bx bx-download me-1"></i> Sample Template
+                    </a>
+                  </div>
+                </div>
                 <div class="card-body pb-2">
                   <form id="filter_form" method="GET" action="<?php echo base_url(); ?>Admin/Rooms">
                     <?php 
@@ -218,6 +228,8 @@
             <?= $this->include('admin/includes/footer') ?>
 
             <!--Footer section end-->
+
+            <?= view('admin/includes/rooms_import_modal', ['is_rooms_list_page' => true]) ?>
 
             <!-- Select2 JS -->
             <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>

@@ -220,7 +220,7 @@
                         <div class="row mb-6">
                           <label class="col-sm-2 col-form-label" for="basic-default-name">Age</label>
                           <div class="col-sm-10">
-                            <input type="text" class="form-control" name="inmates_age" id="basic-default-name" placeholder="e.g., 25" required/>
+                            <input type="text" class="form-control" name="inmates_age" id="basic-default-name" placeholder="e.g., 25 (optional)"/>
                           </div>
                         </div>
 
@@ -427,10 +427,10 @@
                         <div class="flex-grow-1">
                           <strong>Supported Columns in Excel / CSV:</strong>
                           <div class="mt-1">
-                            <div class="mb-1"><strong>Required:</strong> <span class="badge bg-white text-primary border">Full Name</span> <span class="badge bg-white text-primary border">Age</span> <span class="badge bg-white text-primary border">Phone Number</span> <span class="badge bg-white text-primary border">Building Name</span> <span class="badge bg-white text-primary border">Room Name</span></div>
-                            <div><strong>Optional:</strong> WhatsApp Number, Email, Join Date (defaults to today), Duration of Stay (defaults to Long Term), Check Out Date, Place of Work / College, Guardian Name, Relation, Guardian Contact.</div>
+                            <div class="mb-1"><strong>Required:</strong> <span class="badge bg-white text-primary border">Full Name</span> <span class="badge bg-white text-primary border">Building Name</span> <span class="badge bg-white text-primary border">Room Name</span></div>
+                            <div><strong>Optional:</strong> Phone Number, Age, Building Type / Room Type, Mail / Email, WhatsApp Number, Join Date (defaults to today), Duration of Stay (defaults to Long Term), Check Out Date, Place of Work / College, Guardian Name, Relation, Guardian Contact.</div>
                             <small class="text-muted d-block mt-1.5" style="font-size:11px;">
-                              Room Type, Tariffs, Admission Fee, and Caution Deposit are automatically resolved from the assigned Room and Building!
+                              Missing Buildings, Room Types, and Rooms are automatically created if they don't exist yet (no duplicates). Tariffs, Admission Fee, and Caution Deposit are resolved automatically!
                             </small>
                           </div>
                           <div class="mt-2.5">

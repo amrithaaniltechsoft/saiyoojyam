@@ -119,15 +119,19 @@ $routes->post('api/auth/register-customer', '\App\Controllers\Api\Auth::register
 $routes->post('api/auth/login', '\App\Controllers\Api\Auth::login');
 $routes->post('api/auth/update-profile', '\App\Controllers\Api\Auth::updateProfile');
 $routes->post('api/auth/update-password', '\App\Controllers\Api\Auth::updatePassword');
+$routes->post('api/auth/reset-password', '\App\Controllers\Api\Auth::resetPassword');
 $routes->options('api/auth/(:any)', '\App\Controllers\Api\Auth::options');
 $routes->options('api/auth', '\App\Controllers\Api\Auth::options');
 $routes->options('api/(:any)', '\App\Controllers\Api\Auth::options');
 
 $routes->get('Admin/Inmates/DownloadSample', '\App\Controllers\Admin\Inmates::DownloadSample');
 $routes->post('Admin/Inmates/Import', '\App\Controllers\Admin\Inmates::Import');
+$routes->get('Admin/Inmates/DownloadPaymentSample/(:num)', '\App\Controllers\Admin\Inmates::DownloadPaymentSample/$1');
+$routes->get('Admin/Inmates/DownloadPaymentSample', '\App\Controllers\Admin\Inmates::DownloadPaymentSample');
+$routes->post('Admin/Inmates/ImportPayments/(:num)', '\App\Controllers\Admin\Inmates::ImportPayments/$1');
+$routes->post('Admin/Inmates/ImportPayments', '\App\Controllers\Admin\Inmates::ImportPayments');
 $routes->post('Admin/Inmates/ApproveBooking', '\App\Controllers\Admin\Inmates::ApproveBooking');
 $routes->post('Admin/Inmates/RejectBooking', '\App\Controllers\Admin\Inmates::RejectBooking');
-$routes->match(['GET', 'POST'], 'Admin/Inmates/RegeneratePassword', '\App\Controllers\Admin\Inmates::RegeneratePassword');
 $routes->get('Admin/Inmates/Pending', '\App\Controllers\Admin\Inmates::Pending');
 $routes->match(['GET', 'POST'], 'Admin/Payments', '\App\Controllers\Admin\Payments::index');
 $routes->match(['GET', 'POST'], 'Admin/Payments/View', '\App\Controllers\Admin\Payments::View');

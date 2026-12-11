@@ -2547,40 +2547,16 @@ $joins = array(
             return redirect()->back()->with("error", $msg);
         }
 
-        if (empty($username) || empty($email) || empty($password)) {
-            $msg = "Username, Email and Password are required to approve inmate and create their login.";
+        if (empty($username) || empty($email)) {
+            $msg = "Username and Email are required to approve inmate and create their login.";
             if ($isAjax) {
                 return $this->response->setStatusCode(400)->setJSON(["status" => false, "message" => $msg]);
             }
             return redirect()->back()->with("error", $msg);
         }
 
-        if (strlen($password) < 8) {
-            $msg = "Password must be at least 8 characters long.";
-            if ($isAjax) {
-                return $this->response->setStatusCode(400)->setJSON(["status" => false, "message" => $msg]);
-            }
-            return redirect()->back()->with("error", $msg);
-        }
-
-        if (!preg_match('/[a-z]/', $password)) {
-            $msg = "Password must contain at least one lowercase letter.";
-            if ($isAjax) {
-                return $this->response->setStatusCode(400)->setJSON(["status" => false, "message" => $msg]);
-            }
-            return redirect()->back()->with("error", $msg);
-        }
-
-        if (!preg_match('/[A-Z]/', $password)) {
-            $msg = "Password must contain at least one uppercase letter.";
-            if ($isAjax) {
-                return $this->response->setStatusCode(400)->setJSON(["status" => false, "message" => $msg]);
-            }
-            return redirect()->back()->with("error", $msg);
-        }
-
-        if (!preg_match('/[0-9]/', $password)) {
-            $msg = "Password must contain at least one number.";
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $msg = "Please provide a valid email address for the inmate.";
             if ($isAjax) {
                 return $this->response->setStatusCode(400)->setJSON(["status" => false, "message" => $msg]);
             }
@@ -2674,11 +2650,13 @@ $joins = array(
                     ]);
                 }
 
-                // Update password
-                $db->table("auth_identities")->where("id", $existingEmailIdentity->id)->update([
-                    "secret2"    => password_hash($password, PASSWORD_DEFAULT),
-                    "updated_at" => $now,
-                ]);
+                // Update password only if explicitly provided; otherwise keep existing or wait for set-password link
+                $identUpdate = ["updated_at" => $now];
+                if (!empty($password)) {
+                    $identUpdate["secret2"] = password_hash($password, PASSWORD_DEFAULT);
+                    $identUpdate["force_reset"] = 0;
+                }
+                $db->table("auth_identities")->where("id", $existingEmailIdentity->id)->update($identUpdate);
             } else {
                 // Clean up orphaned identity if parent user row was missing
                 $db->table("auth_identities")->where("id", $existingEmailIdentity->id)->delete();
@@ -2701,14 +2679,15 @@ $joins = array(
             ]);
             $userId = (int) $db->insertID();
 
-            // Insert password into auth_identities
+            // Insert identity with unusable placeholder hash until resident sets password via email link
+            $initialSecret = !empty($password) ? $password : bin2hex(random_bytes(24));
             $db->table("auth_identities")->insert([
                 "user_id"     => $userId,
                 "type"        => "email_password",
                 "name"        => "",
                 "secret"      => $email,
-                "secret2"     => password_hash($password, PASSWORD_DEFAULT),
-                "force_reset" => 0,
+                "secret2"     => password_hash($initialSecret, PASSWORD_DEFAULT),
+                "force_reset" => empty($password) ? 1 : 0,
                 "created_at"  => $now,
                 "updated_at"  => $now,
             ]);
@@ -2802,26 +2781,42 @@ $joins = array(
         $emailError = null;
         if (!empty($email) && filter_var($email, FILTER_VALIDATE_EMAIL)) {
             try {
-                $emailService = \Config\Services::email();
-                $emailService->initialize([
-                    "SMTPHost"   => "smtp.gmail.com",
-                    "SMTPUser"   => "websolutionstechsoft@gmail.com",
-                    "SMTPPass"   => "auugkahjshqosnrv",
-                    "SMTPPort"   => 587,
-                    "SMTPCrypto" => "tls",
-                    "protocol"   => "smtp",
-                    "fromEmail"  => "websolutionstechsoft@gmail.com",
-                    "fromName"   => "Saiyoojyam Ladies Hostels",
-                    "mailType"   => "html",
-                    "CRLF"       => "\r\n",
-                    "newline"    => "\r\n",
+                // Ensure OTP/Set-Password token table exists and generate a 48-hour one-time setup token
+                if (!$db->tableExists("saiyoojyam_otp_password_resets")) {
+                    $forge = \Config\Database::forge();
+                    $forge->addField([
+                        "id"         => ["type" => "INT", "constraint" => 11, "unsigned" => true, "auto_increment" => true],
+                        "email"      => ["type" => "VARCHAR", "constraint" => "255", "null" => false],
+                        "token_hash" => ["type" => "VARCHAR", "constraint" => "64", "null" => false],
+                        "expires_at" => ["type" => "DATETIME", "null" => false],
+                        "created_at" => ["type" => "DATETIME", "null" => false],
+                        "is_used"    => ["type" => "TINYINT", "constraint" => 1, "default" => 0],
+                    ]);
+                    $forge->addKey("id", true);
+                    $forge->createTable("saiyoojyam_otp_password_resets", true);
+                }
+
+                $normalizedEmail = strtolower($email);
+                $db->table("saiyoojyam_otp_password_resets")
+                    ->where("email", $normalizedEmail)
+                    ->where("is_used", 0)
+                    ->update(["is_used" => 1]);
+
+                $resetToken = bin2hex(random_bytes(32));
+                $db->table("saiyoojyam_otp_password_resets")->insert([
+                    "email"      => $normalizedEmail,
+                    "token_hash" => hash("sha256", $resetToken),
+                    "expires_at" => date("Y-m-d H:i:s", time() + 172800), // 48 hours
+                    "created_at" => $now,
+                    "is_used"    => 0,
                 ]);
 
-                $emailService->setFrom("websolutionstechsoft@gmail.com", "Saiyoojyam Ladies Hostels");
-                $emailService->setTo($email);
-                $emailService->setSubject("Booking Approved - Your Saiyoojyam Inmate Login Credentials");
-
                 $portalUrl = "http://localhost:3000";
+                $setPasswordUrl = $portalUrl . "/?reset_token=" . urlencode($resetToken) . "&email=" . urlencode($normalizedEmail);
+
+                $emailService = $this->initBookingEmailService();
+                $emailService->setTo($email);
+                $emailService->setSubject("Booking Approved - Set Your Saiyoojyam Login Password");
 
                 $htmlMessage = '<!DOCTYPE html>
 <html>
@@ -2847,7 +2842,7 @@ $joins = array(
         .cred-title { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #c23807; margin-bottom: 14px; }
         .cred-table { width: 100%; border-collapse: collapse; font-size: 14px; }
         .cred-table td { padding: 8px 0; }
-        .btn-wrapper { text-align: center; margin: 28px 0 10px 0; }
+        .btn-wrapper { text-align: center; margin: 24px 0 12px 0; }
         .btn { display: inline-block; background: #FF561C; color: #ffffff !important; font-weight: 700; font-size: 14px; padding: 13px 32px; border-radius: 8px; text-decoration: none; box-shadow: 0 4px 14px rgba(255,86,28,0.3); }
         .footer { background: #f9fafb; padding: 20px 24px; text-align: center; font-size: 12px; color: #6b7280; border-top: 1px solid #e5e7eb; line-height: 1.5; }
     </style>
@@ -2888,9 +2883,9 @@ $joins = array(
                 </table>
             </div>
 
-            <!-- Inmate Login Credentials Box -->
+            <!-- Inmate Account Details Box -->
             <div class="cred-box">
-                <div class="cred-title">Your Inmate Login Credentials</div>
+                <div class="cred-title">Your Inmate Account Details</div>
                 <table class="cred-table">
                     <tr style="border-bottom: 1px solid #ffdcd1;">
                         <td style="color: #6b7280;">Username:</td>
@@ -2900,30 +2895,33 @@ $joins = array(
                         <td style="color: #6b7280;">Email Address:</td>
                         <td style="font-weight: 700; color: #111827; text-align: right;">' . esc($email) . '</td>
                     </tr>
-                    <tr style="border-bottom: 1px solid #ffdcd1;">
+                    <tr>
                         <td style="color: #6b7280;">Phone Number:</td>
                         <td style="font-weight: 700; color: #111827; text-align: right;">' . esc($phone ?: $inmate->inmates_phone_no) . '</td>
                     </tr>
-                    <tr>
-                        <td style="color: #6b7280;">Login Password:</td>
-                        <td style="font-weight: 800; color: #FF561C; font-family: monospace; font-size: 16px; text-align: right;">' . esc($password) . '</td>
-                    </tr>
                 </table>
+                <p style="font-size: 13px; color: #4b5563; line-height: 1.5; margin: 14px 0 0 0;">
+                    For your security, please click the button below to create your own login password. This one-time link is valid for <strong>48 hours</strong>.
+                </p>
             </div>
 
             <div class="btn-wrapper">
-                <a href="' . $portalUrl . '" class="btn" target="_blank">Access Inmate Portal</a>
+                <a href="' . esc($setPasswordUrl) . '" class="btn" target="_blank">Set Your Login Password</a>
             </div>
 
-            <p style="font-size: 12px; color: #6b7280; line-height: 1.5; margin-top: 24px; text-align: center;">
-                Please keep these credentials confidential. At the time of check-in, kindly present your government ID proof at the reception.
+            <p style="font-size: 11px; color: #6b7280; word-break: break-all; text-align: center; margin-top: 12px;">
+                If the button does not work, copy and open this link:<br>
+                <a href="' . esc($setPasswordUrl) . '" style="color: #FF561C;">' . esc($setPasswordUrl) . '</a>
+            </p>
+
+            <p style="font-size: 12px; color: #6b7280; line-height: 1.5; margin-top: 20px; text-align: center;">
+                If the link expires, you can always use <strong>Reset Password?</strong> on the portal login screen via Email OTP.
             </p>
         </div>
 
         <div class="footer">
             <strong>Saiyoojyam Ladies Hostels</strong><br>
-            Kakkanad, Kochi, Kerala<br>
-            Helpline: +91 70341 11368 | websolutionstechsoft@gmail.com
+            Kakkanad, Kochi, Kerala
         </div>
     </div>
 </body>
@@ -2941,9 +2939,9 @@ $joins = array(
             }
         }
 
-        $successMsg = "Booking request approved successfully! Inmate is now officially active. Credentials created -> Username: " . $username . ", Email: " . $email;
+        $successMsg = "Booking request approved successfully! Inmate is now officially active. Account created -> Username: " . $username . ", Email: " . $email;
         if ($emailSent) {
-            $successMsg .= ". An approval email with login credentials has been sent to " . $email . ".";
+            $successMsg .= ". An approval email with a password setup link has been sent to " . $email . ".";
         } elseif ($emailError) {
             $successMsg .= " (Note: Could not send email notification: " . strip_tags($emailError) . ")";
         }
@@ -2989,6 +2987,14 @@ $joins = array(
             return redirect()->back()->with("error", $msg);
         }
 
+        if ($inmate->inmates_status === "rejected") {
+            $msg = "This booking request has already been rejected.";
+            if ($isAjax) {
+                return $this->response->setStatusCode(400)->setJSON(["status" => false, "message" => $msg]);
+            }
+            return redirect()->back()->with("error", $msg);
+        }
+
         // Ensure column enum supports 'rejected'
         try {
             $colRes = $db->query("SHOW COLUMNS FROM saiyoojyam_inmates LIKE 'inmates_status'")->getRow();
@@ -3002,271 +3008,326 @@ $joins = array(
             "inmates_check_out_date" => date('Y-m-d'),
         ]);
 
+        // Send Rejection Email to User with Hostel Contact Details
+        $buildingRow = $db->table("saiyoojyam_building")->where("building_id", (int) $inmate->inmates_building)->get()->getRow();
+        $roomRow     = $db->table("saiyoojyam_rooms")->where("rooms_id", (int) $inmate->inmates_rooms)->get()->getRow();
+        $buildingName = $buildingRow ? $buildingRow->building_name : "Saiyoojyam Ladies Hostels";
+        $roomName     = $roomRow ? "Room " . $roomRow->rooms_name : "Room #" . $inmate->inmates_rooms;
+        $bookingUid   = $inmate->inmates_uid ?: ("IN" . str_pad($inmate->inmates_id, 6, "0", STR_PAD_LEFT));
+        $checkInText  = (!empty($inmate->inmates_check_in_date) && $inmate->inmates_check_in_date !== "0000-00-00")
+            ? date("d M Y", strtotime($inmate->inmates_check_in_date))
+            : "-";
+
+        $checkOutRow = "";
+        if ((int) $inmate->inmates_duration_of_stay === 1 && !empty($inmate->inmates_check_out_date) && $inmate->inmates_check_out_date !== "0000-00-00") {
+            $checkOutRow = '<tr>
+                        <td class="details-label">Check-out Date:</td>
+                        <td class="details-value">' . date("d M Y", strtotime($inmate->inmates_check_out_date)) . '</td>
+                    </tr>';
+        }
+
+        $contact = $this->getHostelContactDetails($db, $buildingRow);
+        $contactRowsHtml = "";
+
+        if (!empty($contact["phones"])) {
+            $contactRowsHtml .= '<tr>
+                        <td style="color:#6b7280;padding:6px 0;vertical-align:top;">Phone:</td>
+                        <td style="font-weight:700;color:#111827;text-align:right;padding:6px 0;">' . esc(implode(' / ', $contact["phones"])) . '</td>
+                    </tr>';
+        }
+
+        if (!empty($contact["whatsapp"])) {
+            $waDigits = preg_replace('/[^0-9]/', '', $contact["whatsapp"]);
+            if (strlen($waDigits) === 11 && str_starts_with($waDigits, '0')) {
+                $waDigits = substr($waDigits, 1);
+            }
+            if (strlen($waDigits) === 10) {
+                $waDigits = '91' . $waDigits;
+            }
+            $waValueHtml = (strlen($waDigits) >= 10 && strlen($waDigits) <= 15)
+                ? '<a href="' . esc('https://wa.me/' . $waDigits) . '" target="_blank" style="color:#15803d;font-weight:700;text-decoration:none;">' . esc($contact["whatsapp"]) . '</a>'
+                : esc($contact["whatsapp"]);
+            $contactRowsHtml .= '<tr>
+                        <td style="color:#6b7280;padding:6px 0;vertical-align:top;">WhatsApp:</td>
+                        <td style="font-weight:700;color:#111827;text-align:right;padding:6px 0;">' . $waValueHtml . '</td>
+                    </tr>';
+        }
+
+        if (!empty($contact["email"])) {
+            $contactRowsHtml .= '<tr>
+                        <td style="color:#6b7280;padding:6px 0;vertical-align:top;">Email:</td>
+                        <td style="font-weight:700;color:#111827;text-align:right;padding:6px 0;">' . esc($contact["email"]) . '</td>
+                    </tr>';
+        }
+
+        if (!empty($contact["address"])) {
+            $contactRowsHtml .= '<tr>
+                        <td style="color:#6b7280;padding:6px 0;vertical-align:top;">Hostel Address:</td>
+                        <td style="font-weight:600;color:#111827;text-align:right;padding:6px 0;max-width:300px;">' . nl2br(esc($contact["address"])) . '</td>
+                    </tr>';
+        }
+
+        if (!empty($contact["website"])) {
+            $contactRowsHtml .= '<tr>
+                        <td style="color:#6b7280;padding:6px 0;vertical-align:top;">Website:</td>
+                        <td style="font-weight:600;color:#111827;text-align:right;padding:6px 0;">' . esc($contact["website"]) . '</td>
+                    </tr>';
+        }
+
+        $email      = trim((string) ($inmate->inmates_email ?? ""));
+        $emailSent  = false;
+        $emailError = null;
+
+        if (!empty($email) && filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            try {
+                $emailService = $this->initBookingEmailService();
+                $emailService->setTo($email);
+                $emailService->setSubject("Booking Request Update - Saiyoojyam Ladies Hostels");
+
+                $htmlMessage = '<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; background-color: #f7f7f9; margin: 0; padding: 24px; color: #1f2937; }
+        .container { max-width: 580px; margin: 0 auto; background: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 6px 24px rgba(0,0,0,0.07); border: 1px solid #eaeaea; }
+        .header { background: linear-gradient(135deg, #FF561C 0%, #e0450d 100%); padding: 30px 24px; text-align: center; color: #ffffff; }
+        .header h1 { margin: 0 0 8px 0; font-size: 23px; font-weight: 700; }
+        .header p { margin: 0; font-size: 14px; opacity: 0.95; }
+        .content { padding: 32px 28px; }
+        .greeting { font-size: 16px; font-weight: 700; margin-bottom: 12px; color: #111827; }
+        .intro { font-size: 14px; line-height: 1.6; color: #4b5563; margin-bottom: 22px; }
+        .details-card { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 12px; padding: 18px; margin-bottom: 22px; }
+        .details-title { font-size: 12px; font-weight: 700; text-transform: uppercase; color: #6b7280; margin-bottom: 10px; letter-spacing: 0.5px; }
+        .details-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        .details-table td { padding: 6px 0; }
+        .details-label { color: #6b7280; }
+        .details-value { font-weight: 600; color: #111827; text-align: right; }
+        .contact-box { background: #fff5f2; border: 1.5px solid #ffd4c4; border-radius: 12px; padding: 20px; margin: 22px 0 8px 0; }
+        .contact-title { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #c23807; margin-bottom: 8px; }
+        .contact-note { font-size: 13px; color: #4b5563; line-height: 1.55; margin: 0 0 12px 0; }
+        .contact-table { width: 100%; border-collapse: collapse; font-size: 13px; border-top: 1px solid #ffdcd1; }
+        .footer { background: #f9fafb; padding: 20px 24px; text-align: center; font-size: 12px; color: #6b7280; border-top: 1px solid #e5e7eb; line-height: 1.5; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>Booking Request Rejected</h1>
+            <p>Saiyoojyam Ladies Hostels</p>
+        </div>
+        <div class="content">
+            <div class="greeting">Dear ' . esc($inmate->inmates_name) . ',</div>
+            <div class="intro">
+                We regret to inform you that your online room booking request at <strong>Saiyoojyam Ladies Hostels</strong> has been <strong>rejected</strong> by the hostel administration.
+            </div>
+
+            <div class="details-card">
+                <div class="details-title">Booking Details</div>
+                <table class="details-table">
+                    <tr>
+                        <td class="details-label">Booking UID:</td>
+                        <td class="details-value" style="color: #dc2626; font-family: monospace;">' . esc($bookingUid) . '</td>
+                    </tr>
+                    <tr>
+                        <td class="details-label">Hostel Building:</td>
+                        <td class="details-value">' . esc($buildingName) . '</td>
+                    </tr>
+                    <tr>
+                        <td class="details-label">Room Requested:</td>
+                        <td class="details-value">' . esc($roomName) . '</td>
+                    </tr>
+                    <tr>
+                        <td class="details-label">Check-in Date:</td>
+                        <td class="details-value">' . esc($checkInText) . '</td>
+                    </tr>
+                    ' . $checkOutRow . '
+                    <tr>
+                        <td class="details-label">Status:</td>
+                        <td class="details-value" style="color: #dc2626; font-weight: 700;">Rejected</td>
+                    </tr>
+                </table>
+            </div>
+
+            <div class="contact-box">
+                <div class="contact-title">For More Details, Contact Hostel</div>
+                <p class="contact-note">
+                    If you need any further information or assistance regarding your booking or room availability, please contact the hostel administration directly using the details below:
+                </p>
+                <table class="contact-table">
+                    ' . $contactRowsHtml . '
+                </table>
+            </div>
+        </div>
+
+        <div class="footer">
+            <strong>Saiyoojyam Ladies Hostels</strong><br>
+            Kakkanad, Kochi, Kerala
+        </div>
+    </div>
+</body>
+</html>';
+
+                $altLines = [
+                    "Dear " . ($inmate->inmates_name ?: "Guest") . ",",
+                    "",
+                    "We regret to inform you that your online room booking request at Saiyoojyam Ladies Hostels has been rejected by the hostel administration.",
+                    "",
+                    "Booking Details:",
+                    "- Booking UID: " . $bookingUid,
+                    "- Hostel Building: " . $buildingName,
+                    "- Room Requested: " . $roomName,
+                    "- Check-in Date: " . $checkInText,
+                    "- Status: Rejected",
+                    "",
+                    "For more details, please contact the hostel administration:",
+                ];
+                if (!empty($contact["phones"])) {
+                    $altLines[] = "- Phone: " . implode(" / ", $contact["phones"]);
+                }
+                if (!empty($contact["whatsapp"])) {
+                    $altLines[] = "- WhatsApp: " . $contact["whatsapp"];
+                }
+                if (!empty($contact["email"])) {
+                    $altLines[] = "- Email: " . $contact["email"];
+                }
+                if (!empty($contact["address"])) {
+                    $altLines[] = "- Address: " . preg_replace("/\s+/", " ", $contact["address"]);
+                }
+
+                $emailService->setMessage($htmlMessage);
+                $emailService->setAltMessage(implode("\r\n", $altLines));
+                $emailSent = $emailService->send(false);
+                if (!$emailSent) {
+                    $emailError = $emailService->printDebugger(["headers", "subject"]);
+                    log_message("error", "[RejectBooking] Email send error for inmate {$inmateId} ({$email}): " . $emailError);
+                } else {
+                    $smtpDebug = trim(strip_tags($emailService->printDebugger([])));
+                    log_message("info", "[RejectBooking] Rejection email sent to {$email} for inmate {$inmateId} | SMTP: " . preg_replace("/\s+/", " ", $smtpDebug));
+                }
+            } catch (\Throwable $e) {
+                $emailError = $e->getMessage();
+                log_message("error", "[RejectBooking] Email exception: " . $emailError);
+            }
+        }
+
         $successMsg = "Booking request has been rejected.";
+        if ($emailSent) {
+            $successMsg .= " A notification email has been sent to " . $email . ".";
+        } elseif ($emailError) {
+            $successMsg .= " (Note: Could not send email notification: " . strip_tags($emailError) . ")";
+        } elseif (empty($email) || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $successMsg .= " (Note: No valid email address on this booking, so no email was sent.)";
+        }
+
         if ($isAjax) {
             return $this->response->setJSON(["status" => true, "message" => $successMsg]);
         }
         return redirect()->to(base_url("Admin/Home"))->with("success", $successMsg);
     }
 
-    public function RegeneratePassword()
+    /**
+     * Initialize shared SMTP email service for booking notifications.
+     */
+    private function initBookingEmailService()
     {
-        $isAjax = $this->request->isAJAX() || $this->request->getPost("is_ajax") || ($this->request->getHeaderLine("X-Requested-With") === "XMLHttpRequest");
+        $emailService = \Config\Services::email(null, false);
+        $emailService->initialize([
+            "SMTPHost"   => "smtp.gmail.com",
+            "SMTPUser"   => "websolutionstechsoft@gmail.com",
+            "SMTPPass"   => "auugkahjshqosnrv",
+            "SMTPPort"   => 587,
+            "SMTPCrypto" => "tls",
+            "protocol"   => "smtp",
+            "fromEmail"  => "websolutionstechsoft@gmail.com",
+            "fromName"   => "Saiyoojyam Ladies Hostels",
+            "mailType"   => "html",
+            "CRLF"       => "\r\n",
+            "newline"    => "\r\n",
+        ]);
+        $emailService->setFrom("websolutionstechsoft@gmail.com", "Saiyoojyam Ladies Hostels");
 
-        $inmateId = (int) $this->request->getPost("inmates_id");
-        if ($inmateId <= 0) {
-            return $this->response->setStatusCode(400)->setJSON([
-                "status"  => false,
-                "message" => "Invalid Inmate ID.",
-            ]);
-        }
+        return $emailService;
+    }
 
-        $db = \Config\Database::connect();
-        $inmate = $db->table("saiyoojyam_inmates")->where("inmates_id", $inmateId)->get()->getRow();
-        if (!$inmate) {
-            return $this->response->setStatusCode(404)->setJSON([
-                "status"  => false,
-                "message" => "Inmate record not found.",
-            ]);
-        }
-
-        $now = date("Y-m-d H:i:s");
-        $customPassword = trim((string) $this->request->getPost("password"));
-        $sendEmail = (int) $this->request->getPost("send_email");
-
-        // Generate password if empty
-        if (!empty($customPassword)) {
-            $password = $customPassword;
-            if (strlen($password) < 6) {
-                return $this->response->setStatusCode(400)->setJSON([
-                    "status"  => false,
-                    "message" => "Password must be at least 6 characters long.",
-                ]);
+    /**
+     * Fetch hostel contact information from saiyoojyam_contact with fallback to saiyoojyam_about.
+     */
+    private function getHostelContactDetails($db, $buildingRow = null): array
+    {
+        $contactRow = null;
+        if ($db->tableExists("saiyoojyam_contact")) {
+            $contactRow = $db->table("saiyoojyam_contact")->where("contact_id", 1)->get()->getRow();
+            if (!$contactRow) {
+                $contactRow = $db->table("saiyoojyam_contact")->get()->getRow();
             }
-        } else {
-            // Generate clean, memorable strong password e.g. Saiy742@26K
-            $randNum = rand(100, 999);
-            $symbols = ['@', '#', '$', '!', '&'];
-            $sym = $symbols[array_rand($symbols)];
-            $randChar = chr(rand(65, 90));
-            $password = "Saiy" . $randNum . $sym . date('y') . $randChar;
         }
 
-        $email = trim((string) ($inmate->inmates_email ?? ''));
-        $phone = trim((string) ($inmate->inmates_phone_no ?? ''));
-
-        // Resolve or create Shield user account
-        $userId = (int) ($inmate->inmates_user_id ?? 0);
-        $userRow = null;
-        if ($userId > 0) {
-            $userRow = $db->table("users")->where("id", $userId)->get()->getRow();
+        $aboutRow = null;
+        if ($db->tableExists("saiyoojyam_about")) {
+            $aboutRow = $db->table("saiyoojyam_about")->get()->getRow();
         }
 
-        // If not linked yet, check by email in auth_identities
-        if (!$userRow && !empty($email)) {
-            $existingIdent = $db->table("auth_identities")
-                ->where("type", "email_password")
-                ->where("LOWER(secret)", strtolower($email))
-                ->get()
-                ->getRow();
-            if ($existingIdent) {
-                $userRow = $db->table("users")->where("id", (int) $existingIdent->user_id)->get()->getRow();
-                if ($userRow) {
-                    $userId = (int) $userRow->id;
+        $phones = [];
+        if ($contactRow) {
+            foreach (["contact_phone1", "contact_phone2", "contact_phone3"] as $col) {
+                $val = trim((string) ($contactRow->{$col} ?? ""));
+                if ($val !== "" && !in_array($val, $phones, true)) {
+                    $phones[] = $val;
                 }
             }
         }
-
-        // Generate username if creating or needing update
-        $cleanUsername = preg_replace('/[^a-zA-Z0-9]/', '', strtolower($inmate->inmates_name ?: 'inmate'));
-        if (strlen($cleanUsername) < 3) {
-            $cleanUsername = 'inmate' . $inmateId;
+        if (empty($phones) && $aboutRow && !empty($aboutRow->office_phone)) {
+            $phones[] = trim((string) $aboutRow->office_phone);
+        }
+        if (empty($phones)) {
+            $phones[] = "+91 8129339122";
+            $phones[] = "+91 7034111368";
         }
 
-        if (!$userRow) {
-            // Check if username taken
-            $taken = $db->table("users")->where("username", $cleanUsername)->get()->getRow();
-            if ($taken) {
-                $cleanUsername = $cleanUsername . '_' . strtolower($inmate->inmates_uid ?: rand(100, 999));
-            }
-
-            $db->table("users")->insert([
-                "username"   => $cleanUsername,
-                "active"     => 1,
-                "created_at" => $now,
-                "updated_at" => $now,
-            ]);
-            $userId = (int) $db->insertID();
-
-            // Insert password into auth_identities
-            $db->table("auth_identities")->insert([
-                "user_id"     => $userId,
-                "type"        => "email_password",
-                "name"        => "",
-                "secret"      => $email ?: ($cleanUsername . '@saiyoojyam.local'),
-                "secret2"     => password_hash($password, PASSWORD_DEFAULT),
-                "force_reset" => 0,
-                "created_at"  => $now,
-                "updated_at"  => $now,
-            ]);
-
-            // Add group
-            $db->table("auth_groups_users")->insert([
-                "user_id"    => $userId,
-                "group"      => "user",
-                "created_at" => $now,
-            ]);
-
-            // Link to inmate
-            $db->table("saiyoojyam_inmates")->where("inmates_id", $inmateId)->update([
-                "inmates_user_id" => $userId
-            ]);
-        } else {
-            // Existing user - update password in auth_identities
-            $ident = $db->table("auth_identities")
-                ->where("user_id", $userId)
-                ->where("type", "email_password")
-                ->get()
-                ->getRow();
-
-            if ($ident) {
-                $db->table("auth_identities")->where("id", $ident->id)->update([
-                    "secret"     => $email ?: $ident->secret,
-                    "secret2"    => password_hash($password, PASSWORD_DEFAULT),
-                    "updated_at" => $now,
-                ]);
-            } else {
-                $db->table("auth_identities")->insert([
-                    "user_id"     => $userId,
-                    "type"        => "email_password",
-                    "name"        => "",
-                    "secret"      => $email ?: ($userRow->username . '@saiyoojyam.local'),
-                    "secret2"     => password_hash($password, PASSWORD_DEFAULT),
-                    "force_reset" => 0,
-                    "created_at"  => $now,
-                    "updated_at"  => $now,
-                ]);
-            }
-
-            // Ensure user is active
-            $db->table("users")->where("id", $userId)->update([
-                "active"     => 1,
-                "updated_at" => $now,
-            ]);
-
-            // Ensure inmates_user_id is linked
-            if ((int)($inmate->inmates_user_id ?? 0) !== $userId) {
-                $db->table("saiyoojyam_inmates")->where("inmates_id", $inmateId)->update([
-                    "inmates_user_id" => $userId
-                ]);
-            }
-
-            $cleanUsername = $userRow->username;
+        $whatsapp = trim((string) ($buildingRow->building_whatsapp ?? ""));
+        if ($whatsapp === "" && $contactRow) {
+            $whatsapp = trim((string) ($contactRow->contact_whats_app ?? ""));
+        }
+        if ($whatsapp === "" && $aboutRow) {
+            $whatsapp = trim((string) ($aboutRow->cta_whatsapp_number ?? ""));
         }
 
-        // Send Email if requested and email is valid
-        $emailSent = false;
-        $emailError = null;
-        if ($sendEmail && !empty($email) && filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            try {
-                $emailService = \Config\Services::email();
-                $emailService->initialize([
-                    "SMTPHost"   => "smtp.gmail.com",
-                    "SMTPUser"   => "websolutionstechsoft@gmail.com",
-                    "SMTPPass"   => "auugkahjshqosnrv",
-                    "SMTPPort"   => 587,
-                    "SMTPCrypto" => "tls",
-                    "protocol"   => "smtp",
-                    "fromEmail"  => "websolutionstechsoft@gmail.com",
-                    "fromName"   => "Saiyoojyam Ladies Hostels",
-                    "mailType"   => "html",
-                    "CRLF"       => "\r\n",
-                    "newline"    => "\r\n",
-                ]);
-
-                $emailService->setFrom("websolutionstechsoft@gmail.com", "Saiyoojyam Ladies Hostels");
-                $emailService->setTo($email);
-                $emailService->setSubject("Password Reset - Your Saiyoojyam Inmate Login Credentials");
-
-                $portalUrl = "http://localhost:3000";
-
-                $htmlMessage = '<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="utf-8">
-    <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; background-color: #f7f7f9; margin: 0; padding: 24px; color: #1f2937; }
-        .container { max-width: 580px; margin: 0 auto; background: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 6px 24px rgba(0,0,0,0.07); border: 1px solid #eaeaea; }
-        .header { background: linear-gradient(135deg, #FF561C 0%, #e0450d 100%); padding: 30px 24px; text-align: center; color: #ffffff; }
-        .header h1 { margin: 0 0 6px 0; font-size: 22px; font-weight: 700; }
-        .header p { margin: 0; font-size: 13px; opacity: 0.95; }
-        .content { padding: 30px 26px; }
-        .greeting { font-size: 16px; font-weight: 700; margin-bottom: 12px; color: #111827; }
-        .intro { font-size: 14px; line-height: 1.6; color: #4b5563; margin-bottom: 20px; }
-        .cred-box { background: #fff5f2; border: 2px dashed #FF561C; border-radius: 12px; padding: 20px; margin: 20px 0; }
-        .cred-title { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #c23807; margin-bottom: 12px; }
-        .cred-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-        .cred-table td { padding: 7px 0; }
-        .btn-wrapper { text-align: center; margin: 24px 0 10px 0; }
-        .btn { display: inline-block; background: #FF561C; color: #ffffff !important; font-weight: 700; font-size: 14px; padding: 12px 30px; border-radius: 8px; text-decoration: none; }
-        .footer { background: #f9fafb; padding: 18px 24px; text-align: center; font-size: 12px; color: #6b7280; border-top: 1px solid #e5e7eb; }
-    </style>
-</head>
-<body>
-    <div class="container">
-        <div class="header">
-            <h1>Password Regenerated</h1>
-            <p>Saiyoojyam Ladies Hostels - Resident Account</p>
-        </div>
-        <div class="content">
-            <div class="greeting">Dear ' . esc($inmate->inmates_name) . ',</div>
-            <div class="intro">
-                Your login credentials for the Saiyoojyam Inmate Resident Portal have been updated by management. You can sign in using your new credentials below:
-            </div>
-            <div class="cred-box">
-                <div class="cred-title">Updated Login Credentials</div>
-                <table class="cred-table">
-                    <tr><td style="color:#6b7280;width:35%;">Reference ID:</td><td style="font-weight:700;color:#111827;">' . esc($inmate->inmates_uid ?: 'N/A') . '</td></tr>
-                    <tr><td style="color:#6b7280;">Username / Email:</td><td style="font-weight:700;color:#111827;">' . esc($email ?: $cleanUsername) . '</td></tr>
-                    <tr><td style="color:#6b7280;">New Password:</td><td style="font-family:monospace;font-weight:700;font-size:16px;color:#c23807;">' . esc($password) . '</td></tr>
-                </table>
-            </div>
-            <div class="btn-wrapper">
-                <a href="' . $portalUrl . '" class="btn" target="_blank">Access Resident Portal</a>
-            </div>
-        </div>
-        <div class="footer">
-            Saiyoojyam Ladies Hostels &bull; Kakkanad, Kochi<br>
-            Please keep your password secure.
-        </div>
-    </div>
-</body>
-</html>';
-
-                $emailService->setMessage($htmlMessage);
-                $emailSent = $emailService->send();
-            } catch (\Throwable $e) {
-                $emailSent = false;
-                $emailError = $e->getMessage();
+        $email = "";
+        if ($contactRow) {
+            foreach (["contact_email1", "contact_email2"] as $col) {
+                $val = trim((string) ($contactRow->{$col} ?? ""));
+                if ($val !== "" && filter_var($val, FILTER_VALIDATE_EMAIL)) {
+                    $email = $val;
+                    break;
+                }
             }
         }
+        if ($email === "" && $aboutRow && !empty($aboutRow->office_email)) {
+            $email = trim((string) $aboutRow->office_email);
+        }
+        if ($email === "") {
+            $email = "saiyoojyam@gmail.com";
+        }
 
-        return $this->response->setJSON([
-            "status"        => true,
-            "message"       => "Password regenerated successfully!",
-            "email_sent"    => $emailSent,
-            "email_address" => $email ?: "None",
-            "email_error"   => $emailError,
-            "credentials"   => [
-                "name"       => $inmate->inmates_name,
-                "uid"        => $inmate->inmates_uid ?: 'IN' . str_pad((string)$inmateId, 6, '0', STR_PAD_LEFT),
-                "login_id"   => $email ?: $cleanUsername,
-                "username"   => $cleanUsername,
-                "email"      => $email ?: '',
-                "password"   => $password,
-                "portal_url" => "http://localhost:3000",
-            ],
-        ]);
+        $address = trim((string) ($contactRow->contact_adress ?? ""));
+        if ($address === "" && $aboutRow) {
+            $address = trim((string) ($aboutRow->office_address ?? ""));
+        }
+        if ($address === "") {
+            $address = "Prathibha Layout, Second Cross Road, Block Panchayath Office Road, Kusumagiri P.O., Kakkanad, Kochi - 682030";
+        }
+
+        $website = trim((string) ($aboutRow->office_website ?? ""));
+
+        return [
+            "phones"   => $phones,
+            "whatsapp" => $whatsapp,
+            "email"    => $email,
+            "address"  => $address,
+            "website"  => $website,
+        ];
     }
 
     /**
@@ -4533,5 +4594,678 @@ $joins = array(
 
         $ts = strtotime($raw);
         return $ts ? date('Y-m-d', $ts) : null;
+    }
+
+    /**
+     * Helper to parse flexible payment month formats into YYYY-MM-01
+     */
+    private function parsePaymentMonth($raw): ?string
+    {
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+
+        if (is_numeric($raw) && (float)$raw > 20000 && (float)$raw < 80000) {
+            try {
+                return \PhpOffice\PhpSpreadsheet\Shared\Date::excelToDateTimeObject((float)$raw)->format('Y-m-01');
+            } catch (\Throwable $e) {
+            }
+        }
+
+        $str = trim((string)$raw);
+        if ($str === '' || $str === '0000-00-00') {
+            return null;
+        }
+
+        // YYYY-MM or YYYY/MM
+        if (preg_match('/^(\d{4})[\/\-](\d{1,2})$/', $str, $m)) {
+            $y = (int)$m[1];
+            $mon = (int)$m[2];
+            if ($mon >= 1 && $mon <= 12 && $y >= 1990 && $y <= 2100) {
+                return sprintf('%04d-%02d-01', $y, $mon);
+            }
+        }
+
+        // MM-YYYY or MM/YYYY
+        if (preg_match('/^(\d{1,2})[\/\-](\d{4})$/', $str, $m)) {
+            $mon = (int)$m[1];
+            $y = (int)$m[2];
+            if ($mon >= 1 && $mon <= 12 && $y >= 1990 && $y <= 2100) {
+                return sprintf('%04d-%02d-01', $y, $mon);
+            }
+        }
+
+        // Full date YYYY-MM-DD or DD-MM-YYYY or DD/MM/YYYY
+        $parsedDate = $this->parseInmateDate($str);
+        if ($parsedDate !== null) {
+            return date('Y-m-01', strtotime($parsedDate));
+        }
+
+        // Text month e.g. "Jul-2026", "July 2026", "Jul 26"
+        $normalized = preg_replace('/[\-\/]/', ' ', $str);
+        foreach (['M Y', 'F Y', 'M y', 'F y'] as $fmt) {
+            $dt = \DateTime::createFromFormat('!' . $fmt, $normalized);
+            if ($dt instanceof \DateTime) {
+                return $dt->format('Y-m-01');
+            }
+        }
+
+        $ts = strtotime('01 ' . $normalized);
+        return $ts ? date('Y-m-01', $ts) : null;
+    }
+
+    /**
+     * Helper to parse numeric currency / amount strings
+     */
+    private function parsePaymentNumber($raw): ?float
+    {
+        if ($raw === null) {
+            return null;
+        }
+        $str = trim((string)$raw);
+        if ($str === '') {
+            return null;
+        }
+        $clean = preg_replace('/[^0-9.\-]/', '', str_replace(',', '', $str));
+        if ($clean === '' || !is_numeric($clean)) {
+            return null;
+        }
+        return round((float)$clean, 2);
+    }
+
+    /**
+     * Download Sample Excel Template for Inmate Payment Update
+     */
+    public function DownloadPaymentSample($id = null)
+    {
+        $inmateId = (int)$id;
+        $inmate = $inmateId > 0
+            ? $this->common_model->SingleRow('saiyoojyam_inmates', ['inmates_id' => $inmateId])
+            : null;
+
+        $monthlyRent = 0.0;
+        $cautionDeposit = 0.0;
+        $admissionFee = 0.0;
+        $inmateUid = 'IN000001';
+        $inmateName = 'Inmate';
+        $startMonth = date('Y-m-01');
+
+        if ($inmate) {
+            $inmateUid = (string)($inmate->inmates_uid ?: ('IN' . str_pad((string)$inmateId, 6, '0', STR_PAD_LEFT)));
+            $inmateName = (string)($inmate->inmates_name ?: 'Inmate');
+            $tariff = $this->findTariffForRoom($inmate->inmates_rooms, $inmate->inmates_building, $inmate->inmates_room_type ?? null);
+            if (empty($tariff) && !empty($inmate->inmates_tariffs)) {
+                $tariff = $this->common_model->SingleRow('saiyoojyam_tariffs', ['tariffs_id' => $inmate->inmates_tariffs]);
+            }
+            if ($tariff) {
+                $monthlyRent = (float)$tariff->tariffs_price;
+                $cautionDeposit = (float)($tariff->tariffs_caution_deposit ?? 0);
+                $admissionFee = (float)($tariff->tariffs_admission_fees ?? 0);
+            }
+
+            $lastPaidMonth = $this->common_model->last_payment_month('saiyoojyam_invoice', $inmateId);
+            if (!empty($lastPaidMonth)) {
+                $startMonth = date('Y-m-01', strtotime($lastPaidMonth . ' +1 month'));
+            } elseif (!empty($inmate->inmates_check_in_date) && $inmate->inmates_check_in_date !== '0000-00-00') {
+                $ciDay = (int)date('j', strtotime($inmate->inmates_check_in_date));
+                $startMonth = ($ciDay >= 21)
+                    ? date('Y-m-01', strtotime('first day of next month', strtotime($inmate->inmates_check_in_date)))
+                    : date('Y-m-01', strtotime($inmate->inmates_check_in_date));
+            }
+        }
+
+        $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+
+        // Sheet 1: Payment Update Template
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Payment Update Template');
+
+        $headers = [
+            'A1' => 'Payment Month *',
+            'B1' => 'Paid Date',
+            'C1' => 'Total Amount',
+            'D1' => 'Paid Amount *',
+            'E1' => 'Rent Amount',
+            'F1' => 'Caution Deposit Paid',
+            'G1' => 'Admission Fee Paid',
+            'H1' => 'Reffer ID',
+        ];
+
+        foreach ($headers as $cell => $text) {
+            $sheet->setCellValue($cell, $text);
+            $sheet->getStyle($cell)->getFont()->setBold(true);
+            $sheet->getStyle($cell)->getFill()
+                ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
+                ->getStartColor()->setARGB('FFF1F5F9');
+        }
+
+        $existingCount = $inmate ? $this->common_model->checkWhereCount('saiyoojyam_invoice', ['invoice_inmates' => $inmateId]) : 0;
+        $today = date('Y-m-d');
+
+        for ($i = 0; $i < 3; $i++) {
+            $rowIdx = $i + 2;
+            $monthYmd = date('Y-m-01', strtotime($startMonth . " +{$i} month"));
+            $rowRent = $monthlyRent > 0 ? $monthlyRent : 6500;
+            $rowCaution = ($i === 0 && $existingCount === 0) ? $cautionDeposit : 0;
+            $rowAdmission = ($i === 0 && $existingCount === 0) ? $admissionFee : 0;
+            $rowTotal = $rowRent + $rowCaution + $rowAdmission;
+
+            $sheet->setCellValueExplicit('A' . $rowIdx, date('M-Y', strtotime($monthYmd)), \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+            $sheet->setCellValue('B' . $rowIdx, $today);
+            $sheet->setCellValue('C' . $rowIdx, $rowTotal);
+            $sheet->setCellValue('D' . $rowIdx, $rowTotal);
+            $sheet->setCellValue('E' . $rowIdx, $rowRent);
+            $sheet->setCellValue('F' . $rowIdx, $rowCaution);
+            $sheet->setCellValue('G' . $rowIdx, $rowAdmission);
+            $sheet->setCellValueExplicit('H' . $rowIdx, $inmateUid, \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+        }
+
+        foreach (range('A', 'H') as $col) {
+            $sheet->getColumnDimension($col)->setAutoSize(true);
+        }
+
+        // Sheet 2: Instructions
+        $instSheet = $spreadsheet->createSheet();
+        $instSheet->setTitle('Instructions');
+        $instSheet->setCellValue('A1', 'Field');
+        $instSheet->setCellValue('B1', 'Requirement');
+        $instSheet->setCellValue('C1', 'Description & Accepted Values');
+        foreach (range('A', 'C') as $col) {
+            $instSheet->getStyle($col . '1')->getFont()->setBold(true);
+            $instSheet->getStyle($col . '1')->getFill()
+                ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
+                ->getStartColor()->setARGB('FFE2E8F0');
+        }
+
+        $instructions = [
+            ['Payment Month *', 'Required', 'Accepted formats: Jul-2026, 2026-07, 2026-07-01, 07/2026, or Excel Date.'],
+            ['Paid Date', 'Optional', 'Date format: YYYY-MM-DD or DD/MM/YYYY. Defaults to today if blank.'],
+            ['Total Amount', 'Optional', 'Total invoice amount. If blank, auto-calculated from monthly rent + caution deposit + admission fee.'],
+            ['Paid Amount *', 'Required', 'Amount received for that month. Determines Fully Paid, Partially Paid, or Advance Paid status.'],
+            ['Rent Amount', 'Optional', 'Monthly rent portion. If blank, resolved automatically from inmate tariff.'],
+            ['Caution Deposit Paid', 'Optional', 'Caution deposit included in payment (if any).'],
+            ['Admission Fee Paid', 'Optional', 'Admission fee included in payment (if any).'],
+            ['Reffer ID', 'Optional', 'Inmate Reffer ID (e.g. ' . $inmateUid . ' for ' . $inmateName . '). Blank applies to the current inmate.'],
+        ];
+
+        $iRow = 2;
+        foreach ($instructions as $ins) {
+            $instSheet->setCellValue('A' . $iRow, $ins[0]);
+            $instSheet->setCellValue('B' . $iRow, $ins[1]);
+            $instSheet->setCellValue('C' . $iRow, $ins[2]);
+            $iRow++;
+        }
+        foreach (range('A', 'C') as $col) {
+            $instSheet->getColumnDimension($col)->setAutoSize(true);
+        }
+
+        $spreadsheet->setActiveSheetIndex(0);
+
+        $safeUid = preg_replace('/[^a-zA-Z0-9_\-]/', '', $inmateUid);
+        $fileName = 'Payment_Template_' . $safeUid . '_' . date('Ymd_His') . '.xlsx';
+        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        header('Content-Disposition: attachment; filename="' . $fileName . '"');
+        header('Cache-Control: max-age=0');
+
+        $writer = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet);
+        $writer->save('php://output');
+        exit();
+    }
+
+    /**
+     * Import and update monthly payment records from Excel / CSV for an inmate
+     */
+    public function ImportPayments($id = null)
+    {
+        if ($this->request->getMethod() !== 'POST') {
+            return $this->response->setJSON([
+                'status'  => false,
+                'message' => 'Invalid request method.',
+            ]);
+        }
+
+        $inmateId = (int)($id ?: $this->request->getPost('inmates_id'));
+        if ($inmateId <= 0) {
+            return $this->response->setJSON([
+                'status'  => false,
+                'message' => 'Invalid Inmate ID.',
+            ]);
+        }
+
+        $inmate = $this->common_model->SingleRow('saiyoojyam_inmates', ['inmates_id' => $inmateId]);
+        if (!$inmate) {
+            return $this->response->setJSON([
+                'status'  => false,
+                'message' => 'Inmate record not found.',
+            ]);
+        }
+
+        $file = $this->request->getFile('excel_file');
+        if (!$file || !$file->isValid()) {
+            return $this->response->setJSON([
+                'status'  => false,
+                'message' => 'Please select a valid Excel or CSV file to upload.',
+            ]);
+        }
+
+        $ext = strtolower($file->getClientExtension());
+        if (!in_array($ext, ['xlsx', 'xls', 'csv'], true)) {
+            return $this->response->setJSON([
+                'status'  => false,
+                'message' => 'Invalid file format (' . $ext . '). Supported formats: .xlsx, .xls, .csv',
+            ]);
+        }
+
+        $overwriteExisting = ($this->request->getPost('overwrite_existing') == '1');
+
+        $normalize = static function ($value): string {
+            return strtolower(preg_replace('/\s+/', ' ', trim((string)$value)));
+        };
+
+        $defaultColMap = [
+            'payment_month'   => 0,
+            'paid_date'       => 1,
+            'total_amount'    => 2,
+            'paid_amount'     => 3,
+            'rent_amount'     => 4,
+            'caution_deposit' => 5,
+            'admission_fee'   => 6,
+            'reffer_id'       => 7,
+        ];
+
+        $detectHeadersInRow = static function (array $row) use ($defaultColMap, $normalize): array {
+            $map = array_fill_keys(array_keys($defaultColMap), null);
+            $matchedCount = 0;
+
+            foreach ($row as $cIdx => $cVal) {
+                $colName = $normalize($cVal);
+                if ($colName === '') continue;
+
+                if (str_contains($colName, 'payment month') || str_contains($colName, 'billing month') || $colName === 'month' || $colName === 'month *') {
+                    $map['payment_month'] = $cIdx;
+                    $matchedCount++;
+                } elseif (str_contains($colName, 'paid date') || str_contains($colName, 'payment date') || $colName === 'date') {
+                    $map['paid_date'] = $cIdx;
+                    $matchedCount++;
+                } elseif (str_contains($colName, 'paid amount') || $colName === 'paid' || $colName === 'paid *' || str_contains($colName, 'received')) {
+                    $map['paid_amount'] = $cIdx;
+                    $matchedCount++;
+                } elseif (str_contains($colName, 'total amount') || $colName === 'total') {
+                    $map['total_amount'] = $cIdx;
+                    $matchedCount++;
+                } elseif (str_contains($colName, 'rent')) {
+                    $map['rent_amount'] = $cIdx;
+                    $matchedCount++;
+                } elseif (str_contains($colName, 'caution') || str_contains($colName, 'deposit')) {
+                    $map['caution_deposit'] = $cIdx;
+                    $matchedCount++;
+                } elseif (str_contains($colName, 'admission')) {
+                    $map['admission_fee'] = $cIdx;
+                    $matchedCount++;
+                } elseif (str_contains($colName, 'reffer') || str_contains($colName, 'refer') || str_contains($colName, 'ref id') || str_contains($colName, 'uid')) {
+                    $map['reffer_id'] = $cIdx;
+                    $matchedCount++;
+                }
+            }
+
+            return ['map' => $map, 'count' => $matchedCount];
+        };
+
+        $readSheetRows = static function (\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet, ?int $maxRows = null): array {
+            $highestRow = $sheet->getHighestDataRow();
+            if ($maxRows !== null) {
+                $highestRow = min($highestRow, $maxRows);
+            }
+            $highestColumn = $sheet->getHighestDataColumn();
+            $highestColumnIndex = min(50, \PhpOffice\PhpSpreadsheet\Cell\Coordinate::columnIndexFromString($highestColumn));
+
+            $rows = [];
+            for ($row = 1; $row <= $highestRow; $row++) {
+                $rowData = [];
+                for ($col = 1; $col <= $highestColumnIndex; $col++) {
+                    $cell = $sheet->getCell([$col, $row]);
+                    $val = $cell->getValue();
+
+                    if (\PhpOffice\PhpSpreadsheet\Shared\Date::isDateTime($cell)) {
+                        try {
+                            $dateObj = \PhpOffice\PhpSpreadsheet\Shared\Date::excelToDateTimeObject($val);
+                            $val = $dateObj->format('Y-m-d');
+                        } catch (\Throwable $e) {
+                        }
+                    }
+                    $rowData[] = $val;
+                }
+                $rows[] = $rowData;
+            }
+            return $rows;
+        };
+
+        $tempPath = $file->getTempName();
+        $rawRows = [];
+
+        try {
+            if ($ext === 'csv') {
+                $handle = fopen($tempPath, 'r');
+                if ($handle !== false) {
+                    $bom = fread($handle, 3);
+                    if ($bom !== "\xEF\xBB\xBF") {
+                        rewind($handle);
+                    }
+                    while (($data = fgetcsv($handle, 2000, ',')) !== false) {
+                        $rawRows[] = $data;
+                    }
+                    fclose($handle);
+                }
+            } else {
+                $reader = \PhpOffice\PhpSpreadsheet\IOFactory::createReaderForFile($tempPath);
+                $reader->setReadDataOnly(false);
+                $spreadsheet = $reader->load($tempPath);
+
+                $activeIndex = $spreadsheet->getActiveSheetIndex();
+                $selectedSheet = $spreadsheet->getActiveSheet();
+                $bestScore = -1;
+
+                foreach ($spreadsheet->getAllSheets() as $sIdx => $candidateSheet) {
+                    $titleLower = strtolower(trim($candidateSheet->getTitle()));
+                    if (str_contains($titleLower, 'reference') || str_contains($titleLower, 'instruction')) {
+                        continue;
+                    }
+                    $previewRows = $readSheetRows($candidateSheet, 5);
+                    if (empty($previewRows)) continue;
+
+                    $sheetBestCount = 0;
+                    foreach ($previewRows as $pRow) {
+                        $det = $detectHeadersInRow($pRow);
+                        if ($det['count'] > $sheetBestCount) {
+                            $sheetBestCount = $det['count'];
+                        }
+                    }
+
+                    if ($sheetBestCount > $bestScore || ($sheetBestCount === $bestScore && $sIdx === $activeIndex)) {
+                        $bestScore = $sheetBestCount;
+                        $selectedSheet = $candidateSheet;
+                    }
+                }
+
+                $rawRows = $readSheetRows($selectedSheet);
+            }
+        } catch (\Throwable $e) {
+            return $this->response->setJSON([
+                'status'  => false,
+                'message' => 'Failed to read spreadsheet: ' . $e->getMessage(),
+            ]);
+        }
+
+        if (empty($rawRows)) {
+            return $this->response->setJSON([
+                'status'  => false,
+                'message' => 'The uploaded file is empty.',
+            ]);
+        }
+
+        // Detect header row within first 5 rows
+        $colMap = $defaultColMap;
+        $headerRowIndex = -1;
+        $bestMatchCount = 0;
+        for ($rIdx = 0; $rIdx < min(5, count($rawRows)); $rIdx++) {
+            $det = $detectHeadersInRow($rawRows[$rIdx]);
+            if ($det['count'] > $bestMatchCount) {
+                $bestMatchCount = $det['count'];
+                $headerRowIndex = $rIdx;
+                $colMap = $det['map'];
+            }
+        }
+
+        if ($headerRowIndex >= 0 && $bestMatchCount >= 2) {
+            $rawRows = array_slice($rawRows, $headerRowIndex + 1);
+        } else {
+            // Fall back to default positional template columns if no clear header matched
+            $firstRow = $rawRows[0];
+            $firstCell = $normalize($firstRow[0] ?? '');
+            if (str_contains($firstCell, 'month')) {
+                array_shift($rawRows);
+            }
+        }
+
+        if (empty($rawRows)) {
+            return $this->response->setJSON([
+                'status'  => false,
+                'message' => 'No payment data rows found in the uploaded file.',
+            ]);
+        }
+
+        $baseTariff = $this->findTariffForRoom($inmate->inmates_rooms, $inmate->inmates_building, $inmate->inmates_room_type ?? null);
+        if (empty($baseTariff) && !empty($inmate->inmates_tariffs)) {
+            $baseTariff = $this->common_model->SingleRow('saiyoojyam_tariffs', ['tariffs_id' => $inmate->inmates_tariffs]);
+        }
+
+        $db = \Config\Database::connect();
+        $importedCount = 0;
+        $updatedCount = 0;
+        $skippedCount = 0;
+        $logs = [];
+
+        $getVal = static function (array $row, ?int $idx): string {
+            if ($idx === null || !array_key_exists($idx, $row)) return '';
+            return trim((string)$row[$idx]);
+        };
+
+        $rowOffset = ($headerRowIndex >= 0 ? $headerRowIndex + 2 : 1);
+
+        foreach ($rawRows as $idx => $row) {
+            $rowNum = $idx + $rowOffset;
+
+            // Skip completely blank rows
+            $nonEmpty = array_filter($row, static function ($v) {
+                return trim((string)$v) !== '';
+            });
+            if (empty($nonEmpty)) {
+                continue;
+            }
+
+            $rawReffer = $getVal($row, $colMap['reffer_id']);
+            if ($rawReffer !== '' && !empty($inmate->inmates_uid) && strcasecmp($rawReffer, (string)$inmate->inmates_uid) !== 0) {
+                $skippedCount++;
+                $logs[] = [
+                    'row'     => $rowNum,
+                    'status'  => 'skipped',
+                    'message' => "Row {$rowNum}: Skipped — Reffer ID '{$rawReffer}' does not match {$inmate->inmates_uid}.",
+                ];
+                continue;
+            }
+
+            $rawMonth = $getVal($row, $colMap['payment_month']);
+            $paymentMonth = $this->parsePaymentMonth($rawMonth);
+            if ($paymentMonth === null) {
+                $skippedCount++;
+                $logs[] = [
+                    'row'     => $rowNum,
+                    'status'  => 'skipped',
+                    'message' => "Row {$rowNum}: Skipped — Invalid or missing Payment Month ('{$rawMonth}').",
+                ];
+                continue;
+            }
+
+            $paidAmount = $this->parsePaymentNumber($getVal($row, $colMap['paid_amount']));
+            if ($paidAmount === null || $paidAmount <= 0) {
+                $skippedCount++;
+                $logs[] = [
+                    'row'     => $rowNum,
+                    'status'  => 'skipped',
+                    'message' => "Row {$rowNum} (" . date('M-Y', strtotime($paymentMonth)) . "): Skipped — Paid Amount must be greater than 0.",
+                ];
+                continue;
+            }
+
+            $rawPaidDate = $getVal($row, $colMap['paid_date']);
+            $paidDate = $this->parseInmateDate($rawPaidDate) ?: date('Y-m-d');
+
+            $rentAmount = $this->parsePaymentNumber($getVal($row, $colMap['rent_amount']));
+            $totalAmount = $this->parsePaymentNumber($getVal($row, $colMap['total_amount']));
+            $cautionPaid = $this->parsePaymentNumber($getVal($row, $colMap['caution_deposit'])) ?? 0.0;
+            $admissionPaid = $this->parsePaymentNumber($getVal($row, $colMap['admission_fee'])) ?? 0.0;
+
+            if ($rentAmount === null || $rentAmount < 0) {
+                $effectiveTariff = $this->getEffectiveTariff($inmateId, $paymentMonth);
+                $basePrice = !empty($effectiveTariff)
+                    ? $this->getApplicableRent($effectiveTariff->tariffs_id, $paymentMonth, $effectiveTariff->tariffs_price)
+                    : (!empty($baseTariff) ? (float)$baseTariff->tariffs_price : 0.0);
+
+                if ($basePrice > 0) {
+                    $calcRent = $this->getSplitMonthRent($inmateId, $paymentMonth, $basePrice);
+                    $calcRent = $this->getVacatingRent($calcRent, $paymentMonth, $inmate->inmates_check_out_date, $inmate->inmates_check_in_date);
+                    $rentAmount = round((float)$calcRent, 2);
+                } elseif ($totalAmount !== null && $totalAmount > 0) {
+                    $rentAmount = max(0.0, round($totalAmount - $cautionPaid - $admissionPaid, 2));
+                } else {
+                    $rentAmount = $paidAmount;
+                }
+            }
+
+            if ($totalAmount === null || $totalAmount <= 0) {
+                $totalAmount = round($rentAmount + $cautionPaid + $admissionPaid, 2);
+            }
+
+            $monthLabel = date('M-Y', strtotime($paymentMonth));
+            $existing = $db->table('saiyoojyam_invoice')
+                ->where('invoice_inmates', $inmateId)
+                ->where('invoice_payment_month', $paymentMonth)
+                ->get()
+                ->getRow();
+
+            if ($existing && !$overwriteExisting) {
+                if ((int)$existing->invoice_status === 2 && (float)$existing->invoice_balance > 0) {
+                    $newPaidTotal = round((float)$existing->invoice_paid_amount + $paidAmount, 2);
+                    $existingTotal = round((float)$existing->invoice_total, 2);
+                    $diff = round($newPaidTotal - $existingTotal, 2);
+
+                    if ($diff < -0.009) {
+                        $newStatus = 2;
+                        $newBalance = round($existingTotal - $newPaidTotal, 2);
+                        $newAdvance = 0.00;
+                    } elseif ($diff > 0.009) {
+                        $newStatus = 3;
+                        $newBalance = 0.00;
+                        $newAdvance = round($newPaidTotal - $existingTotal, 2);
+                    } else {
+                        $newStatus = 1;
+                        $newBalance = 0.00;
+                        $newAdvance = 0.00;
+                    }
+
+                    $this->common_model->InsertData('saiyoojyam_invoice_history', [
+                        'history_invoice_id'  => (int)$existing->invoice_id,
+                        'history_paid_date'   => $paidDate,
+                        'history_paid_amount' => $paidAmount,
+                    ]);
+
+                    $this->common_model->EditData([
+                        'invoice_paid_amount' => $newPaidTotal,
+                        'invoice_balance'     => $newBalance,
+                        'invoice_advance'     => $newAdvance,
+                        'invoice_status'      => $newStatus,
+                        'invoice_paid_date'   => $paidDate,
+                    ], ['invoice_id' => (int)$existing->invoice_id], 'saiyoojyam_invoice');
+
+                    $updatedCount++;
+                    $logs[] = [
+                        'row'     => $rowNum,
+                        'status'  => 'success',
+                        'message' => "Row {$rowNum} ({$monthLabel}): Added balance payment of ₹" . number_format($paidAmount, 2) . " (Total paid: ₹" . number_format($newPaidTotal, 2) . ").",
+                    ];
+                } else {
+                    $skippedCount++;
+                    $logs[] = [
+                        'row'     => $rowNum,
+                        'status'  => 'skipped',
+                        'message' => "Row {$rowNum} ({$monthLabel}): Skipped — Payment already exists (enable 'Overwrite Existing Month' to replace).",
+                    ];
+                }
+                continue;
+            }
+
+            $diff = round($paidAmount - $totalAmount, 2);
+            if ($diff < -0.009) {
+                $status  = 2;
+                $balance = round($totalAmount - $paidAmount, 2);
+                $advance = 0.00;
+            } elseif ($diff > 0.009) {
+                $status  = 3;
+                $balance = 0.00;
+                $advance = round($paidAmount - $totalAmount, 2);
+            } else {
+                $status  = 1;
+                $balance = 0.00;
+                $advance = 0.00;
+            }
+
+            $invoicePayload = [
+                'invoice_rent'          => $rentAmount,
+                'invoice_total'         => $totalAmount,
+                'invoice_paid_amount'   => $paidAmount,
+                'invoice_balance'       => $balance,
+                'invoice_advance'       => $advance,
+                'invoice_inmates'       => $inmateId,
+                'invoice_paid_date'     => $paidDate,
+                'invoice_payment_month' => $paymentMonth,
+                'invoice_status'        => $status,
+            ];
+
+            if ($existing) {
+                $this->common_model->EditData($invoicePayload, ['invoice_id' => (int)$existing->invoice_id], 'saiyoojyam_invoice');
+                $db->table('saiyoojyam_invoice_history')->where('history_invoice_id', (int)$existing->invoice_id)->delete();
+                if ($status === 2) {
+                    $this->common_model->InsertData('saiyoojyam_invoice_history', [
+                        'history_invoice_id'  => (int)$existing->invoice_id,
+                        'history_paid_date'   => $paidDate,
+                        'history_paid_amount' => $paidAmount,
+                    ]);
+                }
+                $updatedCount++;
+                $logs[] = [
+                    'row'     => $rowNum,
+                    'status'  => 'success',
+                    'message' => "Row {$rowNum} ({$monthLabel}): Payment overwritten — Total ₹" . number_format($totalAmount, 2) . ", Paid ₹" . number_format($paidAmount, 2) . ".",
+                ];
+            } else {
+                $newInvoiceId = $this->common_model->InsertData('saiyoojyam_invoice', $invoicePayload);
+                if ($status === 2 && $newInvoiceId) {
+                    $this->common_model->InsertData('saiyoojyam_invoice_history', [
+                        'history_invoice_id'  => (int)$newInvoiceId,
+                        'history_paid_date'   => $paidDate,
+                        'history_paid_amount' => $paidAmount,
+                    ]);
+                }
+                $importedCount++;
+                $logs[] = [
+                    'row'     => $rowNum,
+                    'status'  => 'success',
+                    'message' => "Row {$rowNum} ({$monthLabel}): Payment added — Total ₹" . number_format($totalAmount, 2) . ", Paid ₹" . number_format($paidAmount, 2) . ".",
+                ];
+            }
+
+            if ($cautionPaid > 0 || $admissionPaid > 0) {
+                $inmateFeeUpdate = [];
+                if ($cautionPaid > 0) {
+                    $inmateFeeUpdate['inmates_caution_deposit'] = $cautionPaid;
+                }
+                if ($admissionPaid > 0) {
+                    $inmateFeeUpdate['inmates_admission_fee'] = $admissionPaid;
+                }
+                if (!empty($inmateFeeUpdate)) {
+                    $this->common_model->EditData($inmateFeeUpdate, ['inmates_id' => $inmateId], 'saiyoojyam_inmates');
+                }
+            }
+        }
+
+        $totalApplied = $importedCount + $updatedCount;
+        return $this->response->setJSON([
+            'status'         => ($totalApplied > 0),
+            'message'        => "Payment import finished: {$importedCount} added, {$updatedCount} updated, {$skippedCount} skipped.",
+            'imported_count' => $importedCount,
+            'updated_count'  => $updatedCount,
+            'skipped_count'  => $skippedCount,
+            'logs'           => $logs,
+        ]);
     }
 }

@@ -1340,62 +1340,12 @@ ul a {
                             <small class="text-muted" style="font-size:11px;">Expected check-out date for this short-term resident (Read-only)</small>
                           </div>
 
-                          <!-- Password with Toggle & Generator -->
-                          <div class="mb-3">
-                            <div class="d-flex justify-content-between align-items-center mb-1">
-                              <label class="form-label fw-semibold text-dark mb-0" for="modal_password" style="font-size:13px;">
-                                Login Password <span class="text-danger">*</span>
-                              </label>
-                              <div class="d-flex align-items-center gap-2">
-                                <a href="javascript:void(0);" id="btn_modal_copy_pwd" class="text-secondary text-decoration-none" style="font-size:12px;cursor:pointer;">
-                                  <i class="fa fa-copy"></i> Copy
-                                </a>
-                                <a href="javascript:void(0);" id="btn_modal_generate_pwd" class="text-primary text-decoration-none fw-semibold" style="font-size:12px;cursor:pointer;">
-                                  <i class="fa fa-refresh"></i> Generate New
-                                </a>
-                              </div>
+                          <!-- Password Setup Info -->
+                          <div class="alert alert-info mb-3 d-flex align-items-start gap-2" style="font-size:12.5px;padding:10px 12px;background:#fff5f2;border:1px solid #ffdcd1;color:#9a3412;">
+                            <i class="fa fa-envelope-o mt-1" style="color:#ff561c;"></i>
+                            <div>
+                              <strong>Password Setup via Email Link:</strong> No password is set by admin. Upon approval, a secure one-time <strong>Set Password</strong> link (valid for 48 hours) will be sent to the inmate's email.
                             </div>
-                            <div class="input-group">
-                              <span class="input-group-text bg-light text-muted"><i class="fa fa-lock"></i></span>
-                              <input type="text" class="form-control font-monospace" name="password" id="modal_password" required placeholder="Min. 8 characters (Upper, Lower, Number)" autocomplete="off">
-                              <button class="btn btn-outline-secondary" type="button" id="btn_modal_toggle_pwd" title="Show / Hide Password">
-                                <i class="fa fa-eye" id="icon_modal_pwd_eye"></i>
-                              </button>
-                            </div>
-                            
-                            <!-- Live Password Requirements Checklist -->
-                            <div class="mt-2.5 p-3 rounded-3 border" style="background:#f8fafc;border-color:#cbd5e1;font-size:12.5px;">
-                              <div class="fw-bold mb-2" style="color:#0f172a;font-size:13px;">
-                                <i class="fa fa-shield me-1" style="color:#ff561c;"></i> Password Requirements:
-                              </div>
-                              <div class="row g-2">
-                                <div class="col-sm-6">
-                                  <div id="req_min_len" class="d-flex align-items-center p-2 rounded-2 border" style="background:#ffffff;border-color:#cbd5e1;color:#0f172a;font-weight:600;font-size:12.5px;transition:all 0.2s;">
-                                    <i class="fa fa-circle-o me-2" style="color:#475569;font-size:13px;"></i>
-                                    <span>Minimum 8 characters</span>
-                                  </div>
-                                </div>
-                                <div class="col-sm-6">
-                                  <div id="req_lower" class="d-flex align-items-center p-2 rounded-2 border" style="background:#ffffff;border-color:#cbd5e1;color:#0f172a;font-weight:600;font-size:12.5px;transition:all 0.2s;">
-                                    <i class="fa fa-circle-o me-2" style="color:#475569;font-size:13px;"></i>
-                                    <span>One lowercase letter</span>
-                                  </div>
-                                </div>
-                                <div class="col-sm-6">
-                                  <div id="req_upper" class="d-flex align-items-center p-2 rounded-2 border" style="background:#ffffff;border-color:#cbd5e1;color:#0f172a;font-weight:600;font-size:12.5px;transition:all 0.2s;">
-                                    <i class="fa fa-circle-o me-2" style="color:#475569;font-size:13px;"></i>
-                                    <span>One uppercase letter</span>
-                                  </div>
-                                </div>
-                                <div class="col-sm-6">
-                                  <div id="req_number" class="d-flex align-items-center p-2 rounded-2 border" style="background:#ffffff;border-color:#cbd5e1;color:#0f172a;font-weight:600;font-size:12.5px;transition:all 0.2s;">
-                                    <i class="fa fa-circle-o me-2" style="color:#475569;font-size:13px;"></i>
-                                    <span>One number</span>
-                                  </div>
-                                </div>
-                              </div>
-                            </div>
-                            <small class="text-secondary d-block mt-1 fw-medium" style="font-size:11px;">System-assigned secure password sent to guest via email.</small>
                           </div>
 
                           <!-- Confirmation Checkbox -->
@@ -1472,79 +1422,6 @@ ul a {
                   }, 400);
                 }
 
-                function generateRandomPassword() {
-                  var upper = "ABCDEFGHJKLMNPQRSTUVWXYZ"; // avoid confusing chars like I, O
-                  var lower = "abcdefghijkmnopqrstuvwxyz"; // avoid confusing chars like l
-                  var digits = "23456789"; // avoid 0, 1
-                  var symbols = "!@#$%^&*";
-                  var all = upper + lower + digits + symbols;
-
-                  var chars = [
-                    upper.charAt(Math.floor(Math.random() * upper.length)),
-                    lower.charAt(Math.floor(Math.random() * lower.length)),
-                    digits.charAt(Math.floor(Math.random() * digits.length)),
-                    symbols.charAt(Math.floor(Math.random() * symbols.length))
-                  ];
-
-                  for (var i = 0; i < 8; i++) {
-                    chars.push(all.charAt(Math.floor(Math.random() * all.length)));
-                  }
-
-                  // Shuffle
-                  return chars.sort(function() { return 0.5 - Math.random(); }).join("");
-                }
-
-                function updatePasswordRequirements(val) {
-                  val = val || "";
-                  var hasLen = val.length >= 8;
-                  var hasLower = /[a-z]/.test(val);
-                  var hasUpper = /[A-Z]/.test(val);
-                  var hasNumber = /[0-9]/.test(val);
-
-                  function setBadge(elId, valid) {
-                    var $el = $("#" + elId);
-                    var $icon = $el.find("i");
-                    // Remove all Bootstrap contextual text/color classes to prevent low-contrast template styles (e.g. #71dd37 lime text or #6c757d muted gray)
-                    $el.removeClass("text-muted text-secondary text-danger text-success text-warning fw-semibold fw-bold");
-                    $icon.removeClass("fa-circle fa-circle-o fa-check-circle fa-times-circle text-muted text-secondary text-danger text-success text-warning");
-
-                    if (valid) {
-                      $el.css({
-                        "background": "#ecfdf5",
-                        "border-color": "#86efac",
-                        "color": "#065f46",
-                        "font-weight": "700"
-                      });
-                      $icon.addClass("fa-check-circle me-2").css("color", "#059669");
-                    } else if (val && val.length > 0) {
-                      $el.css({
-                        "background": "#fef2f2",
-                        "border-color": "#fca5a5",
-                        "color": "#991b1b",
-                        "font-weight": "600"
-                      });
-                      $icon.addClass("fa-times-circle me-2").css("color", "#dc2626");
-                    } else {
-                      $el.css({
-                        "background": "#ffffff",
-                        "border-color": "#cbd5e1",
-                        "color": "#0f172a",
-                        "font-weight": "600"
-                      });
-                      $icon.addClass("fa-circle-o me-2").css("color", "#475569");
-                    }
-                  }
-
-                  setBadge("req_min_len", hasLen);
-                  setBadge("req_lower", hasLower);
-                  setBadge("req_upper", hasUpper);
-                  setBadge("req_number", hasNumber);
-
-                  var allValid = hasLen && hasLower && hasUpper && hasNumber;
-                  $("#btn_confirm_approve").prop("disabled", !allValid);
-                  return allValid;
-                }
-
                 function sanitizeUsername(name) {
                   if (!name) return "inmate" + Math.floor(Math.random() * 900 + 100);
                   var clean = name.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -1595,11 +1472,7 @@ ul a {
                   $("#modal_username").val(sanitizeUsername(name));
                   $("#modal_email").val(email || "");
                   $("#modal_phone").val(phone || "");
-                  
-                  var initialPass = generateRandomPassword();
-                  $("#modal_password").val(initialPass).attr("type", "text");
-                  $("#icon_modal_pwd_eye").removeClass("fa-eye-slash").addClass("fa-eye");
-                  updatePasswordRequirements(initialPass);
+                  $("#btn_confirm_approve").prop("disabled", false);
                   $("#modal_approval_error").addClass("d-none").text("");
 
                   var modalEl = document.getElementById("approveBookingModal");
@@ -1628,51 +1501,8 @@ ul a {
                   }
                 });
 
-                $("#btn_modal_generate_pwd").on("click", function() {
-                  var newPass = generateRandomPassword();
-                  $("#modal_password").val(newPass).attr("type", "text");
-                  $("#icon_modal_pwd_eye").removeClass("fa-eye-slash").addClass("fa-eye");
-                  updatePasswordRequirements(newPass);
-                });
-
-                $("#modal_password").on("input", function() {
-                  updatePasswordRequirements($(this).val());
-                });
-
-                $("#btn_modal_copy_pwd").on("click", function() {
-                  var val = $("#modal_password").val();
-                  if (!val) return;
-                  if (navigator.clipboard && navigator.clipboard.writeText) {
-                    navigator.clipboard.writeText(val);
-                  } else {
-                    var $temp = $("<input>");
-                    $("body").append($temp);
-                    $temp.val(val).select();
-                    document.execCommand("copy");
-                    $temp.remove();
-                  }
-                  var $btn = $(this);
-                  var origHtml = $btn.html();
-                  $btn.html('<i class="fa fa-check text-success"></i> Copied!');
-                  setTimeout(function() {
-                    $btn.html(origHtml);
-                  }, 2000);
-                });
-
-                $("#btn_modal_toggle_pwd").on("click", function() {
-                  var $pwd = $("#modal_password");
-                  var isText = $pwd.attr("type") === "text";
-                  $pwd.attr("type", isText ? "password" : "text");
-                  $("#icon_modal_pwd_eye").toggleClass("fa-eye fa-eye-slash");
-                });
-
                 $("#approveBookingForm").on("submit", function(e) {
                   e.preventDefault();
-                  var pwdVal = $("#modal_password").val();
-                  if (!updatePasswordRequirements(pwdVal)) {
-                    $("#modal_approval_error").removeClass("d-none").text("Please ensure password has at least 8 characters, 1 lowercase letter, 1 uppercase letter, and 1 number.");
-                    return false;
-                  }
 
                   var $btn = $("#btn_confirm_approve");
                   var origText = $btn.html();
@@ -1706,32 +1536,74 @@ ul a {
                 });
 
                 $(document).on("click", ".btn-reject-booking", function() {
-                  var id = $(this).data("id");
-                  var name = $(this).data("name");
-                  if (!confirm("Are you sure you want to reject the booking request for " + name + "?")) {
+                  var $btn = $(this);
+                  var id = $btn.data("id");
+                  var name = $btn.data("name");
+                  if (!confirm("Are you sure you want to reject the booking request for " + name + "? An email notification will be sent to the guest.")) {
                     return;
                   }
+                  var origHtml = $btn.html();
+                  $btn.prop("disabled", true).html('<i class="fa fa-spinner fa-spin"></i>');
+                  showCenterBookingLoader("Rejecting Booking Request...", "Updating status and sending rejection email to " + (name || "guest") + ". Please wait.");
+
                   $.ajax({
                     url: "<?php echo base_url('Admin/Inmates/RejectBooking'); ?>",
                     type: "POST",
                     data: { inmates_id: id, is_ajax: 1 },
                     dataType: "json",
                     success: function(res) {
+                      hideCenterBookingLoader();
                       if (res && res.status) {
                         alert(res.message);
                         location.reload();
                       } else {
+                        $btn.prop("disabled", false).html(origHtml);
                         alert(res?.message || "Failed to reject booking.");
                       }
                     },
-                    error: function() {
-                      alert("Server error while rejecting booking.");
+                    error: function(xhr) {
+                      hideCenterBookingLoader();
+                      $btn.prop("disabled", false).html(origHtml);
+                      var err = "Server error while rejecting booking.";
+                      try {
+                        var parsed = JSON.parse(xhr.responseText);
+                        if (parsed && parsed.message) err = parsed.message;
+                      } catch(e) {}
+                      alert(err);
                     }
                   });
                 });
+
+                function showCenterBookingLoader(title, subtitle) {
+                  var el = document.getElementById("globalBookingActionLoader");
+                  if (!el) return;
+                  if (el.parentNode !== document.body) {
+                    document.body.appendChild(el);
+                  }
+                  $("#global_loader_title").text(title || "Processing...");
+                  $("#global_loader_subtitle").text(subtitle || "Please wait while we complete your request.");
+                  el.style.display = "flex";
+                }
+
+                function hideCenterBookingLoader() {
+                  var el = document.getElementById("globalBookingActionLoader");
+                  if (el) el.style.display = "none";
+                }
               });
             </script>
             <!-- Booking Approval Scripts End -->
+
+<!-- Centered Full-Page Loader Overlay Start -->
+<div id="globalBookingActionLoader" style="display:none;position:fixed;inset:0;width:100vw;height:100vh;background:rgba(15,23,42,0.58);backdrop-filter:blur(3px);z-index:99999;align-items:center;justify-content:center;padding:16px;">
+  <div style="background:#ffffff;border-radius:16px;padding:28px 32px;max-width:380px;width:100%;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,0.28);border:1px solid #e2e8f0;">
+    <div class="spinner-border" role="status" style="width:3rem;height:3rem;color:#ff561c;border-width:0.28em;margin-bottom:16px;">
+      <span class="visually-hidden">Loading...</span>
+    </div>
+    <h6 id="global_loader_title" class="fw-bold text-dark mb-1" style="font-size:16px;">Processing Request...</h6>
+    <p id="global_loader_subtitle" class="text-muted mb-0" style="font-size:13px;line-height:1.5;">Please wait while we complete your request.</p>
+  </div>
+</div>
+<!-- Centered Full-Page Loader Overlay End -->
 
   </body>
 </html>

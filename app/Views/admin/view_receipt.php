@@ -297,11 +297,13 @@
 
                  <!-- Basic Bootstrap Table -->
                  <div class="card">
-                <div class="card-header d-flex align-items-center justify-content-between">
+                <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
                   <h5 class="mb-0">View Payments</h5>
-                  <a href="<?php echo base_url();?>Admin/Inmates/Print/<?php echo $inmates->inmates_id;?>" target="_blank" class="btn btn-primary btn-sm" style="color:#fff;">
-                    <i class="bx bx-printer me-1"></i> Print Invoice
-                  </a>
+                  <div class="d-flex flex-wrap align-items-center gap-2">
+                    <a href="<?php echo base_url();?>Admin/Inmates/Print/<?php echo $inmates->inmates_id;?>" target="_blank" class="btn btn-primary btn-sm" style="color:#fff;">
+                      <i class="bx bx-printer me-1"></i> Print Invoice
+                    </a>
+                  </div>
                 </div>
                 <div class="table-responsive text-nowrap">
                   <table class="table display" id="myTable">
@@ -460,6 +462,86 @@
             </div>
 
             <!--history modal end-->
+
+            <!--update receipt confirmation modal start-->
+            <div class="modal fade" id="updateReceiptConfirmModal" tabindex="-1" aria-labelledby="updateReceiptConfirmModalLabel" aria-hidden="true">
+              <div class="modal-dialog modal-dialog-centered">
+                <div class="modal-content shadow-lg border-0">
+                  <div class="modal-header border-bottom py-3">
+                    <h5 class="modal-title d-flex align-items-center gap-2 mb-0" id="updateReceiptConfirmModalLabel">
+                      <span class="badge bg-label-success p-2 rounded"><i class="bx bx-check-shield fs-4 text-success"></i></span>
+                      <span class="fw-bold">Confirm Receipt Update</span>
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                  </div>
+                  <div class="modal-body p-4">
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 p-3 mb-3 rounded bg-light border">
+                      <div>
+                        <div class="fw-bold text-dark" id="confirm_inmate_name"><?php echo esc($inmates->inmates_name); ?></div>
+                        <small class="text-muted">
+                          <span id="confirm_building_room"></span>
+                        </small>
+                      </div>
+                      <span class="badge bg-label-primary" id="confirm_payment_month"></span>
+                    </div>
+
+                    <div class="table-responsive mb-3">
+                      <table class="table table-sm table-bordered mb-0">
+                        <tbody>
+                          <tr>
+                            <th class="bg-light text-muted fw-semibold" style="width: 48%;">Rent Per Month</th>
+                            <td class="text-end fw-semibold" id="confirm_rent_amount"></td>
+                          </tr>
+                          <tr id="confirm_caution_row" style="display: none;">
+                            <th class="bg-light text-muted fw-semibold">Caution Deposit</th>
+                            <td class="text-end" id="confirm_caution_amount"></td>
+                          </tr>
+                          <tr id="confirm_admission_row" style="display: none;">
+                            <th class="bg-light text-muted fw-semibold">Admission Fees</th>
+                            <td class="text-end" id="confirm_admission_amount"></td>
+                          </tr>
+                          <tr id="confirm_prev_balance_row" style="display: none;">
+                            <th class="bg-light text-muted fw-semibold">Last Month's Balance</th>
+                            <td class="text-end text-warning fw-semibold" id="confirm_prev_balance_amount"></td>
+                          </tr>
+                          <tr>
+                            <th class="bg-light text-dark fw-bold">Total Amount</th>
+                            <td class="text-end fw-bold text-dark" id="confirm_total_amount"></td>
+                          </tr>
+                          <tr>
+                            <th class="bg-light text-dark fw-bold">Paying Amount</th>
+                            <td class="text-end fw-bold text-success" id="confirm_paid_amount"></td>
+                          </tr>
+                          <tr>
+                            <th class="bg-light text-muted fw-semibold">Payment Status</th>
+                            <td class="text-end" id="confirm_status_badge"></td>
+                          </tr>
+                          <tr id="confirm_outcome_amount_row" style="display: none;">
+                            <th class="bg-light text-muted fw-semibold" id="confirm_outcome_amount_label"></th>
+                            <td class="text-end fw-bold" id="confirm_outcome_amount_value"></td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <div class="alert alert-info d-flex align-items-start gap-2 mb-0 py-2.5 px-3" style="font-size: 13px;">
+                      <i class="bx bx-info-circle fs-5 mt-0.5"></i>
+                      <div>
+                        <strong class="d-block mb-1">What will happen on confirm:</strong>
+                        <ul class="mb-0 ps-3" id="confirm_what_happens_list"></ul>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="modal-footer border-top py-3 d-flex justify-content-between">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" id="confirmUpdateReceiptBtn" class="btn btn-success fw-semibold">
+                      <i class="bx bx-check me-1"></i> Confirm &amp; Update
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <!--update receipt confirmation modal end-->
 
             <script>
               document.addEventListener("DOMContentLoaded", function(event) {
@@ -623,9 +705,213 @@
 
                 
 
-                /*add section*/  
-                
+                /*add section*/
                 $(document).ready(function () {
+                  function parseAmount(val) {
+                    var num = parseFloat(String(val || '').replace(/,/g, '').trim());
+                    return isNaN(num) ? 0 : num;
+                  }
+
+                  function formatINR(val) {
+                    return '₹' + Number(val || 0).toLocaleString('en-IN', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2
+                    });
+                  }
+
+                  function buildUpdateSummary() {
+                    var paymentMonth = $('.payment_month').val() || '-';
+                    var building = $('.building_name_input').val() || '';
+                    var room = $('.room_name_input').val() || '';
+                    var rent = parseAmount($('.rent_per_day').val());
+                    var totalAmount = parseAmount($('.total_amount').val());
+                    var isFullyPaid = $('#fullyPaid').is(':checked');
+                    var paidInputRaw = ($('.paid_input_clz').val() || '').trim();
+                    var paidAmount = isFullyPaid ? totalAmount : parseAmount(paidInputRaw);
+
+                    var hasCaution = $('.caution_div').is(':visible');
+                    var cautionChecked = $('#cautionCheck').is(':checked');
+                    var cautionAmount = parseAmount($('.caution_deposit').val());
+
+                    var hasAdmission = $('.admission_fees').is(':visible');
+                    var admissionChecked = $('#admissionFees').is(':checked');
+                    var admissionAmount = parseAmount($('.admission_fee').val());
+
+                    var hasPrevBalance = $('.balance_amt_div').is(':visible') && parseAmount($('.balance_amt').val()) > 0;
+                    var prevBalance = hasPrevBalance ? parseAmount($('.balance_amt').val()) : 0;
+
+                    $('#confirm_payment_month').text(paymentMonth);
+                    $('#confirm_building_room').text([building, room].filter(Boolean).join(' • '));
+                    $('#confirm_rent_amount').text(formatINR(rent));
+                    $('#confirm_total_amount').text(formatINR(totalAmount));
+                    $('#confirm_paid_amount').text(formatINR(paidAmount));
+
+                    if (hasCaution) {
+                      $('#confirm_caution_row').show();
+                      $('#confirm_caution_amount').html(
+                        cautionChecked
+                          ? '<span class="text-dark fw-semibold">' + formatINR(cautionAmount) + '</span>'
+                          : '<span class="badge bg-label-secondary">Skipped</span>'
+                      );
+                    } else {
+                      $('#confirm_caution_row').hide();
+                    }
+
+                    if (hasAdmission) {
+                      $('#confirm_admission_row').show();
+                      $('#confirm_admission_amount').html(
+                        admissionChecked
+                          ? '<span class="text-dark fw-semibold">' + formatINR(admissionAmount) + '</span>'
+                          : '<span class="badge bg-label-secondary">Skipped</span>'
+                      );
+                    } else {
+                      $('#confirm_admission_row').hide();
+                    }
+
+                    if (hasPrevBalance) {
+                      $('#confirm_prev_balance_row').show();
+                      $('#confirm_prev_balance_amount').text(formatINR(prevBalance));
+                    } else {
+                      $('#confirm_prev_balance_row').hide();
+                    }
+
+                    var actions = [];
+                    var diff = paidAmount - totalAmount;
+                    if (Math.abs(diff) < 0.01) {
+                      $('#confirm_status_badge').html('<span class="badge bg-success">Fully Paid</span>');
+                      $('#confirm_outcome_amount_row').hide();
+                      actions.push('A receipt/invoice for <strong>' + $('<div>').text(paymentMonth).html() + '</strong> will be recorded as <strong>Fully Paid</strong> (' + formatINR(paidAmount) + ').');
+                      if (hasPrevBalance) {
+                        actions.push('The previous pending balance of <strong>' + formatINR(prevBalance) + '</strong> will be marked as cleared.');
+                      }
+                    } else if (diff < 0) {
+                      var remaining = totalAmount - paidAmount;
+                      $('#confirm_status_badge').html('<span class="badge bg-warning text-dark">Partially Paid</span>');
+                      $('#confirm_outcome_amount_row').show();
+                      $('#confirm_outcome_amount_label').text('Remaining Balance');
+                      $('#confirm_outcome_amount_value').attr('class', 'text-end fw-bold text-warning').text(formatINR(remaining));
+
+                      if (hasPrevBalance && paidAmount <= prevBalance) {
+                        actions.push('<strong>' + formatINR(paidAmount) + '</strong> will be applied to the previous pending balance, leaving <strong>' + formatINR(prevBalance - paidAmount) + '</strong> pending on the previous invoice.');
+                      } else {
+                        if (hasPrevBalance) {
+                          actions.push('The previous pending balance of <strong>' + formatINR(prevBalance) + '</strong> will be cleared first.');
+                        }
+                        actions.push('A receipt/invoice for <strong>' + $('<div>').text(paymentMonth).html() + '</strong> will be recorded as <strong>Partially Paid</strong> with a remaining balance of <strong>' + formatINR(remaining) + '</strong>.');
+                      }
+                    } else {
+                      var advance = paidAmount - totalAmount;
+                      $('#confirm_status_badge').html('<span class="badge bg-info">Advance Paid</span>');
+                      $('#confirm_outcome_amount_row').show();
+                      $('#confirm_outcome_amount_label').text('Advance Amount');
+                      $('#confirm_outcome_amount_value').attr('class', 'text-end fw-bold text-info').text(formatINR(advance));
+                      if (hasPrevBalance) {
+                        actions.push('The previous pending balance of <strong>' + formatINR(prevBalance) + '</strong> will be cleared.');
+                      }
+                      actions.push('A receipt/invoice for <strong>' + $('<div>').text(paymentMonth).html() + '</strong> will be recorded as <strong>Advance Paid</strong> with <strong>' + formatINR(advance) + '</strong> advance credit.');
+                    }
+
+                    if ((hasCaution && cautionChecked) || (hasAdmission && admissionChecked)) {
+                      var extras = [];
+                      if (hasCaution && cautionChecked) extras.push('Caution Deposit (' + formatINR(cautionAmount) + ')');
+                      if (hasAdmission && admissionChecked) extras.push('Admission Fees (' + formatINR(admissionAmount) + ')');
+                      actions.push(extras.join(' and ') + ' will be saved on the inmate profile.');
+                    }
+
+                    actions.push('The View Payments table will update immediately.');
+                    $('#confirm_what_happens_list').html(actions.map(function (item) {
+                      return '<li class="mb-1">' + item + '</li>';
+                    }).join(''));
+                  }
+
+                  function submitReceiptForm() {
+                    var $btn = $('#confirmUpdateReceiptBtn');
+                    $btn.prop('disabled', true).html('<i class="bx bx-loader-alt bx-spin me-1"></i> Updating...');
+
+                    $.ajax({
+                      url: "<?php echo base_url(); ?>Admin/Inmates/AddReceipt",
+                      type: "POST",
+                      data: $('#add_form').serialize(), // Use FormData only if you're uploading files
+                      success: function(response) {
+                        $btn.prop('disabled', false).html('<i class="bx bx-check me-1"></i> Confirm &amp; Update');
+                        $('#updateReceiptConfirmModal').modal('hide');
+
+                        console.log(response);
+
+                        var data = JSON.parse(response);
+
+                        if ($.fn.DataTable.isDataTable('#myTable')) {
+                          $('#myTable').DataTable().destroy();
+                        }
+
+                        $('.payment_data').html(data.payment_data);
+
+                        $('#myTable').DataTable({
+                          "order": [[0, "desc"]]
+                        });
+
+                        alertify.success(data.msg).delay(3).dismissOthers();
+
+                        $('.caution_div').hide();
+
+                        $('.admission_fees').hide();
+
+                        $('.paid_status_div').hide();
+
+                        $('#fullyPaid').prop('checked', true);
+
+                        $('.paid_input_clz').val('');
+                        
+                        if(data.payment === 1){
+                         
+                          $('.invoice_detail').hide();
+
+                        }
+                        else{
+                         
+                          $('.invoice_detail').show();
+
+                          $('.payment_month').val(data.payment_month1);
+
+                          if(data.effective_building_name){
+                            $('.building_name_input').val(data.effective_building_name);
+                          }
+
+                          if(data.effective_room_name){
+                            $('.room_name_input').val(data.effective_room_name);
+                          }
+
+                          $('.rent_per_day').val(data.rent_per_day);
+
+                          $('.total_amount').val(data.monthly_rent);
+                          
+                          if(data.last_month_balance !=""){
+                             
+                            $('.balance_amt').val(data.last_month_balance);
+
+                            $('.balance_amt_div').show();
+                          }
+                          else{
+                            
+                            $('.balance_amt').val();
+
+                            $('.balance_amt_div').hide();
+
+                          }
+
+                        }
+                      },
+                      error: function() {
+                        $btn.prop('disabled', false).html('<i class="bx bx-check me-1"></i> Confirm &amp; Update');
+                        alertify.error('Failed to update receipt. Please try again.').delay(3).dismissOthers();
+                      }
+                    });
+                  }
+
+                  $('#confirmUpdateReceiptBtn').on('click', function () {
+                    submitReceiptForm();
+                  });
+
                   var form = $('#add_form');
                   form.validate({
                     rules: {
@@ -640,80 +926,17 @@
                       error.insertAfter(element); // or leave empty to suppress
                     },
                     errorClass: "text-danger", 
-                    submitHandler: function (currentForm) {
-                      $.ajax({
-                        url: "<?php echo base_url(); ?>Admin/Inmates/AddReceipt",
-                        type: "POST",
-                        data: $(currentForm).serialize(), // Use FormData only if you're uploading files
-                        success: function(response) {
-
-                          console.log(response);
-
-                          var data = JSON.parse(response);
-
-                          if ($.fn.DataTable.isDataTable('#myTable')) {
-                            $('#myTable').DataTable().destroy();
-                          }
-
-                          $('.payment_data').html(data.payment_data);
-
-                          $('#myTable').DataTable({
-                            "order": [[0, "desc"]]
-                          });
-
-                          alertify.success(data.msg).delay(3).dismissOthers();
-
-                          $('.caution_div').hide();
-
-                          $('.admission_fees').hide();
-
-                          $('.paid_status_div').hide();
-
-                          $('#fullyPaid').prop('checked', true);
-
-                          $('.paid_input_clz').val('');
-                          
-                          if(data.payment === 1){
-                           
-                            $('.invoice_detail').hide();
-
-                          }
-                          else{
-                           
-                            $('.invoice_detail').show();
-
-                            $('.payment_month').val(data.payment_month1);
-
-                            if(data.effective_building_name){
-                              $('.building_name_input').val(data.effective_building_name);
-                            }
-
-                            if(data.effective_room_name){
-                              $('.room_name_input').val(data.effective_room_name);
-                            }
-
-                            $('.rent_per_day').val(data.rent_per_day);
-
-                            $('.total_amount').val(data.monthly_rent);
-                            
-                            if(data.last_month_balance !=""){
-                               
-                              $('.balance_amt').val(data.last_month_balance);
-
-                              $('.balance_amt_div').show();
-
-                            }
-                            else{
-                              
-                              $('.balance_amt').val();
-
-                              $('.balance_amt_div').hide();
-
-                            }
-
-                          }
+                    submitHandler: function () {
+                      if (!$('#fullyPaid').is(':checked')) {
+                        var enteredPaid = parseAmount($('.paid_input_clz').val());
+                        if (enteredPaid <= 0) {
+                          alertify.error('Please enter a valid Paid Amount or check Fully Paid.').delay(3).dismissOthers();
+                          $('.paid_input_clz').focus();
+                          return false;
                         }
-                      });
+                      }
+                      buildUpdateSummary();
+                      $('#updateReceiptConfirmModal').modal('show');
                     }
                   });
                 });
@@ -727,8 +950,6 @@
 
                 /*end*/
 
-
-       
               });
             </script>
 

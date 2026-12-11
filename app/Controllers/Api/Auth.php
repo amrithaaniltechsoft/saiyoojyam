@@ -99,6 +99,43 @@ class Auth extends BaseController
             $forge->addKey('id', true);
             $forge->createTable('saiyoojyam_email_otp', true);
         }
+
+        // 3. saiyoojyam_otp_password_resets table
+        if (!$db->tableExists('saiyoojyam_otp_password_resets')) {
+            $forge->addField([
+                'id' => [
+                    'type'           => 'INT',
+                    'constraint'     => 11,
+                    'unsigned'       => true,
+                    'auto_increment' => true,
+                ],
+                'email' => [
+                    'type'       => 'VARCHAR',
+                    'constraint' => '255',
+                    'null'       => false,
+                ],
+                'token_hash' => [
+                    'type'       => 'VARCHAR',
+                    'constraint' => '64',
+                    'null'       => false,
+                ],
+                'expires_at' => [
+                    'type' => 'DATETIME',
+                    'null' => false,
+                ],
+                'created_at' => [
+                    'type' => 'DATETIME',
+                    'null' => false,
+                ],
+                'is_used' => [
+                    'type'       => 'TINYINT',
+                    'constraint' => 1,
+                    'default'    => 0,
+                ],
+            ]);
+            $forge->addKey('id', true);
+            $forge->createTable('saiyoojyam_otp_password_resets', true);
+        }
     }
 
     /**
@@ -121,6 +158,61 @@ class Auth extends BaseController
         }
 
         $db = Database::connect();
+
+        // Check that this email belongs to an existing, admin-approved (active) inmate
+        $inmates = $db->table('saiyoojyam_inmates')
+            ->where('LOWER(inmates_email)', $email)
+            ->orderBy('inmates_id', 'DESC')
+            ->get()
+            ->getResult();
+
+        if (empty($inmates)) {
+            return $this->response->setStatusCode(404)->setJSON([
+                'status'  => false,
+                'message' => 'No inmate account found for this email address. Please contact hostel administration.',
+            ]);
+        }
+
+        $activeInmate  = null;
+        $pendingInmate = null;
+        foreach ($inmates as $row) {
+            if ($row->inmates_status === 'active' && !$activeInmate) {
+                $activeInmate = $row;
+            } elseif ($row->inmates_status === 'pending' && !$pendingInmate) {
+                $pendingInmate = $row;
+            }
+        }
+
+        if (!$activeInmate) {
+            if ($pendingInmate) {
+                return $this->response->setStatusCode(403)->setJSON([
+                    'status'    => false,
+                    'isPending' => true,
+                    'message'   => 'Your booking (' . $pendingInmate->inmates_uid . ') is currently awaiting admin approval. You can request an OTP once approved.',
+                ]);
+            }
+
+            $latestStatus = (string) ($inmates[0]->inmates_status ?? '');
+            if ($latestStatus === 'checked_out') {
+                return $this->response->setStatusCode(403)->setJSON([
+                    'status'  => false,
+                    'message' => 'Your inmate account is currently checked out / inactive. Please contact hostel administration.',
+                ]);
+            }
+
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => false,
+                'message' => 'Your booking is not approved (' . ucfirst($latestStatus) . '). Please contact hostel administration.',
+            ]);
+        }
+
+        $user = $this->resolveUserRecord(['email' => $email], $db);
+        if ($user && isset($user->active) && (int) $user->active !== 1) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => false,
+                'message' => 'Your account is currently inactive. Please contact the hostel administration.',
+            ]);
+        }
 
         // Invalidate previous active OTPs for this email
         $db->table('saiyoojyam_email_otp')
@@ -255,6 +347,21 @@ class Auth extends BaseController
             ->where('id', $record->id)
             ->update(['is_used' => 1]);
 
+        // Issue a one-time reset token valid for 15 minutes
+        $db->table('saiyoojyam_otp_password_resets')
+            ->where('email', $email)
+            ->where('is_used', 0)
+            ->update(['is_used' => 1]);
+
+        $resetToken = bin2hex(random_bytes(32));
+        $db->table('saiyoojyam_otp_password_resets')->insert([
+            'email'      => $email,
+            'token_hash' => hash('sha256', $resetToken),
+            'expires_at' => date('Y-m-d H:i:s', time() + 900),
+            'created_at' => date('Y-m-d H:i:s'),
+            'is_used'    => 0,
+        ]);
+
         // Check if customer already exists in saiyoojyam_customers
         $customer = $db->table('saiyoojyam_customers')
             ->where('LOWER(customer_email)', $email)
@@ -266,6 +373,7 @@ class Auth extends BaseController
             return $this->response->setJSON([
                 'status'        => true,
                 'isNewCustomer' => false,
+                'reset_token'   => $resetToken,
                 'message'       => 'Welcome back, ' . $customer->customer_name . '!',
                 'customer'      => [
                     'id'    => (int) $customer->customer_id,
@@ -280,6 +388,7 @@ class Auth extends BaseController
         return $this->response->setJSON([
             'status'        => true,
             'isNewCustomer' => true,
+            'reset_token'   => $resetToken,
             'message'       => 'OTP verified successfully. Please enter your name to complete registration.',
             'email'         => $email,
         ]);
@@ -590,6 +699,244 @@ class Auth extends BaseController
     }
 
     /**
+     * Validate password strength rules shared across update/reset flows.
+     */
+    private function validatePasswordStrength(string $newPassword, string $confirmPassword = ''): ?string
+    {
+        if (empty($newPassword)) {
+            return 'Please enter your new password.';
+        }
+        if (strlen($newPassword) < 8) {
+            return 'New password must be at least 8 characters long.';
+        }
+        if (!preg_match('/[a-z]/', $newPassword)) {
+            return 'New password must contain at least one lowercase letter.';
+        }
+        if (!preg_match('/[A-Z]/', $newPassword)) {
+            return 'New password must contain at least one uppercase letter.';
+        }
+        if (!preg_match('/[0-9]/', $newPassword)) {
+            return 'New password must contain at least one number.';
+        }
+        if (!empty($confirmPassword) && $newPassword !== $confirmPassword) {
+            return 'New password and confirm password do not match.';
+        }
+
+        return null;
+    }
+
+    /**
+     * Update or insert the Shield email_password identity for a user.
+     */
+    private function upsertPasswordIdentity($db, object $user, string $newPassword, string $fallbackEmail = ''): void
+    {
+        $identity = $db->table('auth_identities')
+            ->where('user_id', (int) $user->id)
+            ->where('type', 'email_password')
+            ->get()
+            ->getRow();
+
+        $newHash = password_hash($newPassword, PASSWORD_DEFAULT);
+        $now = date('Y-m-d H:i:s');
+
+        if ($identity) {
+            $db->table('auth_identities')
+                ->where('id', (int) $identity->id)
+                ->update([
+                    'secret2'     => $newHash,
+                    'force_reset' => 0,
+                    'updated_at'  => $now,
+                ]);
+            return;
+        }
+
+        $email = trim($fallbackEmail);
+        if (empty($email)) {
+            $inmate = $db->table('saiyoojyam_inmates')->where('inmates_user_id', (int) $user->id)->get()->getRow();
+            $email = $inmate ? $inmate->inmates_email : '';
+        }
+
+        $db->table('auth_identities')->insert([
+            'user_id'     => (int) $user->id,
+            'type'        => 'email_password',
+            'name'        => '',
+            'secret'      => $email ?: $user->username,
+            'secret2'     => $newHash,
+            'force_reset' => 0,
+            'created_at'  => $now,
+            'updated_at'  => $now,
+        ]);
+    }
+
+    /**
+     * Provision a Shield user account for an active inmate created via Add/Import.
+     */
+    private function provisionUserForActiveInmate($db, object $inmate, string $email): ?object
+    {
+        $now = date('Y-m-d H:i:s');
+        $baseUsername = preg_replace('/[^a-zA-Z0-9]/', '', strtolower((string) ($inmate->inmates_name ?? 'inmate')));
+        if (strlen($baseUsername) < 3) {
+            $baseUsername = 'inmate' . (int) $inmate->inmates_id;
+        }
+        $baseUsername = substr($baseUsername, 0, 20);
+        $username = $baseUsername;
+
+        if ($db->table('users')->where('username', $username)->get()->getRow()) {
+            $uidSuffix = '_' . strtolower((string) ($inmate->inmates_uid ?: random_int(100, 999)));
+            $username = substr($baseUsername, 0, max(1, 30 - strlen($uidSuffix))) . $uidSuffix;
+            $attempt = 1;
+            while ($db->table('users')->where('username', $username)->get()->getRow()) {
+                $numSuffix = $uidSuffix . $attempt;
+                $username = substr($baseUsername, 0, max(1, 30 - strlen($numSuffix))) . $numSuffix;
+                $attempt++;
+            }
+        }
+
+        $db->table('users')->insert([
+            'username'   => $username,
+            'active'     => 1,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        $userId = (int) $db->insertID();
+        if ($userId <= 0) {
+            return null;
+        }
+
+        $db->table('auth_groups_users')->insert([
+            'user_id'    => $userId,
+            'group'      => 'user',
+            'created_at' => $now,
+        ]);
+
+        if ($db->tableExists('saiyoojyam_users')) {
+            $sUser = $db->table('saiyoojyam_users')->where('users_id', $userId)->get()->getRow();
+            if (!$sUser) {
+                $db->table('saiyoojyam_users')->insert([
+                    'users_id'         => $userId,
+                    'users_name'       => (string) ($inmate->inmates_name ?? $username),
+                    'users_email'      => $email,
+                    'users_mobile'     => (string) ($inmate->inmates_phone_no ?? ''),
+                    'users_address'    => '',
+                    'users_created_at' => $now,
+                ]);
+            }
+        }
+
+        $db->table('saiyoojyam_inmates')
+            ->where('inmates_id', (int) $inmate->inmates_id)
+            ->update(['inmates_user_id' => $userId]);
+
+        return $db->table('users')->where('id', $userId)->get()->getRow();
+    }
+
+    /**
+     * Reset Password via Verified Email OTP Token
+     * POST /api/auth/reset-password
+     */
+    public function resetPassword()
+    {
+        $this->setCorsHeaders();
+        if (strtoupper($this->request->getMethod()) === 'OPTIONS') {
+            return $this->response->setStatusCode(200)->setContentType('application/json')->setJSON(['status' => true]);
+        }
+        $this->ensureTablesExist();
+
+        $input = $this->request->getJSON(true) ?: $this->request->getPost();
+        $email           = strtolower(trim((string) ($input['email'] ?? '')));
+        $resetToken      = trim((string) ($input['reset_token'] ?? ''));
+        $newPassword     = (string) ($input['new_password'] ?? '');
+        $confirmPassword = (string) ($input['confirm_password'] ?? '');
+
+        if (empty($email) || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            return $this->response->setStatusCode(400)->setJSON([
+                'status'  => false,
+                'message' => 'A valid email address is required.',
+            ]);
+        }
+
+        if (empty($resetToken)) {
+            return $this->response->setStatusCode(400)->setJSON([
+                'status'  => false,
+                'message' => 'OTP verification token is missing. Please verify your OTP again.',
+            ]);
+        }
+
+        $strengthError = $this->validatePasswordStrength($newPassword, $confirmPassword);
+        if ($strengthError !== null) {
+            return $this->response->setStatusCode(400)->setJSON([
+                'status'  => false,
+                'message' => $strengthError,
+            ]);
+        }
+
+        $db = Database::connect();
+
+        $resetRecord = $db->table('saiyoojyam_otp_password_resets')
+            ->where('email', $email)
+            ->where('token_hash', hash('sha256', $resetToken))
+            ->where('is_used', 0)
+            ->where('expires_at >=', date('Y-m-d H:i:s'))
+            ->orderBy('id', 'DESC')
+            ->get()
+            ->getRow();
+
+        if (empty($resetRecord)) {
+            return $this->response->setStatusCode(400)->setJSON([
+                'status'  => false,
+                'message' => 'Your password reset session has expired or is invalid. Please request a new OTP.',
+            ]);
+        }
+
+        $user = $this->resolveUserRecord(['email' => $email], $db);
+        if (!$user) {
+            $activeInmate = $db->table('saiyoojyam_inmates')
+                ->where('inmates_status', 'active')
+                ->where('LOWER(inmates_email)', $email)
+                ->orderBy('inmates_id', 'DESC')
+                ->get()
+                ->getRow();
+
+            if ($activeInmate) {
+                $user = $this->provisionUserForActiveInmate($db, $activeInmate, $email);
+            }
+        }
+
+        if (!$user) {
+            $pendingInmate = $db->table('saiyoojyam_inmates')
+                ->where('inmates_status', 'pending')
+                ->where('LOWER(inmates_email)', $email)
+                ->orderBy('inmates_id', 'DESC')
+                ->get()
+                ->getRow();
+
+            if ($pendingInmate) {
+                return $this->response->setStatusCode(403)->setJSON([
+                    'status'  => false,
+                    'message' => 'Your booking (' . $pendingInmate->inmates_uid . ') is currently awaiting admin approval. Your login password will be emailed once approved.',
+                ]);
+            }
+
+            return $this->response->setStatusCode(404)->setJSON([
+                'status'  => false,
+                'message' => 'No login account found for this email address. Please contact hostel administration.',
+            ]);
+        }
+
+        // Consume reset token and update password
+        $db->table('saiyoojyam_otp_password_resets')
+            ->where('id', (int) $resetRecord->id)
+            ->update(['is_used' => 1]);
+
+        $this->upsertPasswordIdentity($db, $user, $newPassword, $email);
+
+        return $this->response->setJSON([
+            'status'  => true,
+            'message' => 'Password reset successfully! You can now sign in with your new password.',
+        ]);
+    }
+
+    /**
      * Dedicated Password Update Endpoint
      * POST /api/auth/update-password
      */
@@ -610,45 +957,11 @@ class Auth extends BaseController
             ]);
         }
 
-        if (empty($newPassword)) {
+        $strengthError = $this->validatePasswordStrength($newPassword, $confirmPassword);
+        if ($strengthError !== null) {
             return $this->response->setStatusCode(400)->setJSON([
                 'status'  => false,
-                'message' => 'Please enter your new password.',
-            ]);
-        }
-
-        if (strlen($newPassword) < 8) {
-            return $this->response->setStatusCode(400)->setJSON([
-                'status'  => false,
-                'message' => 'New password must be at least 8 characters long.',
-            ]);
-        }
-
-        if (!preg_match('/[a-z]/', $newPassword)) {
-            return $this->response->setStatusCode(400)->setJSON([
-                'status'  => false,
-                'message' => 'New password must contain at least one lowercase letter.',
-            ]);
-        }
-
-        if (!preg_match('/[A-Z]/', $newPassword)) {
-            return $this->response->setStatusCode(400)->setJSON([
-                'status'  => false,
-                'message' => 'New password must contain at least one uppercase letter.',
-            ]);
-        }
-
-        if (!preg_match('/[0-9]/', $newPassword)) {
-            return $this->response->setStatusCode(400)->setJSON([
-                'status'  => false,
-                'message' => 'New password must contain at least one number.',
-            ]);
-        }
-
-        if (!empty($confirmPassword) && $newPassword !== $confirmPassword) {
-            return $this->response->setStatusCode(400)->setJSON([
-                'status'  => false,
-                'message' => 'New password and confirm password do not match.',
+                'message' => $strengthError,
             ]);
         }
 
@@ -682,32 +995,7 @@ class Auth extends BaseController
             }
         }
 
-        $newHash = password_hash($newPassword, PASSWORD_DEFAULT);
-        $now = date('Y-m-d H:i:s');
-
-        if ($identity) {
-            $db->table('auth_identities')
-                ->where('id', (int) $identity->id)
-                ->update([
-                    'secret2'    => $newHash,
-                    'updated_at' => $now,
-                ]);
-        } else {
-            $email = trim((string) ($input['email'] ?? ''));
-            if (empty($email)) {
-                $inmate = $db->table('saiyoojyam_inmates')->where('inmates_user_id', (int) $user->id)->get()->getRow();
-                $email = $inmate ? $inmate->inmates_email : '';
-            }
-            $db->table('auth_identities')->insert([
-                'user_id'    => (int) $user->id,
-                'type'       => 'email_password',
-                'name'       => '',
-                'secret'     => $email ?: $user->username,
-                'secret2'    => $newHash,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
-        }
+        $this->upsertPasswordIdentity($db, $user, $newPassword, (string) ($input['email'] ?? ''));
 
         return $this->response->setJSON([
             'status'  => true,

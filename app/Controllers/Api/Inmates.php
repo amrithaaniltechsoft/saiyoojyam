@@ -910,6 +910,17 @@ class Inmates extends BaseController
             $currentMonthlyRent = (float) $latestInv->invoice_rent;
         }
 
+        $resolvedOneTimeFees = $this->resolveInmateOneTimeFees($db, $inmate, $tariff, $building);
+        $hasExistingInvoices = !empty($invoices);
+        $firstInvoiceRow = null;
+        if ($hasExistingInvoices) {
+            foreach ($invoices as $invItem) {
+                if ($firstInvoiceRow === null || (int) $invItem->invoice_id < (int) $firstInvoiceRow->invoice_id) {
+                    $firstInvoiceRow = $invItem;
+                }
+            }
+        }
+
         $invoicedMonths = [];
         $pendingBills = [];
         $totalPendingAmount = 0.0;
@@ -939,37 +950,46 @@ class Inmates extends BaseController
                     $invRoomLabel = ($invRoom ? 'Room ' . $invRoom->rooms_name : 'Hostel Bed') . ($invRoom && $invRoom->rooms_ac_type ? ' ' . $invRoom->rooms_ac_type : '') . ' Rent (Monthly)';
 
                     $rentAmt = (float)$inv->invoice_rent > 0 ? (float)$inv->invoice_rent : ((float)$inv->invoice_total > 0 ? (float)$inv->invoice_total : $bal);
+                    $isFirstInv = ($firstInvoiceRow && (int) $inv->invoice_id === (int) $firstInvoiceRow->invoice_id);
+                    $invIncludesOneTime = $isFirstInv && ((float) $inv->invoice_total > $rentAmt + 0.01) && ($resolvedOneTimeFees['caution_deposit'] > 0 || $resolvedOneTimeFees['admission_fee'] > 0);
+                    $invCaution = $invIncludesOneTime ? $resolvedOneTimeFees['caution_deposit'] : 0.0;
+                    $invAdmission = $invIncludesOneTime ? $resolvedOneTimeFees['admission_fee'] : 0.0;
 
                     $pendingBills[] = [
-                        'month_key'         => $mKey,
-                        'month_name'        => $mName,
-                        'period'            => $mName . ' Rent',
-                        'room_label'        => $invRoomLabel,
-                        'rent_amount'       => '₹' . number_format($rentAmt, 2),
-                        'rent_amount_num'   => $rentAmt,
-                        'total_payable'     => '₹' . number_format($bal, 2),
-                        'total_payable_num' => $bal,
-                        'due_date'          => $dueInfo['due_date'],
-                        'is_overdue'        => $dueInfo['is_overdue'],
-                        'status'            => $dueInfo['status'],
-                        'is_partial'        => ($status === 2),
-                        'invoice_id'        => (int) $inv->invoice_id,
-                        'meals_included'    => true,
-                        'wifi_included'     => true,
+                        'month_key'              => $mKey,
+                        'month_name'             => $mName,
+                        'period'                 => $mName . ' Rent',
+                        'room_label'             => $invRoomLabel,
+                        'rent_amount'            => '₹' . number_format($rentAmt, 2),
+                        'rent_amount_num'        => $rentAmt,
+                        'caution_deposit'        => '₹' . number_format($invCaution, 2),
+                        'caution_deposit_num'    => $invCaution,
+                        'admission_fee'          => '₹' . number_format($invAdmission, 2),
+                        'admission_fee_num'      => $invAdmission,
+                        'includes_one_time_fees' => $invIncludesOneTime,
+                        'total_payable'          => '₹' . number_format($bal, 2),
+                        'total_payable_num'      => $bal,
+                        'due_date'               => $dueInfo['due_date'],
+                        'is_overdue'             => $dueInfo['is_overdue'],
+                        'status'                 => $dueInfo['status'],
+                        'is_partial'             => ($status === 2),
+                        'invoice_id'             => (int) $inv->invoice_id,
+                        'meals_included'         => true,
+                        'wifi_included'          => true,
                     ];
                 }
             }
         }
 
         // 2. Determine un-invoiced months between last invoice and current/checkout date
+        $ciDateStr = !empty($inmate->inmates_check_in_date) ? $inmate->inmates_check_in_date : date('Y-m-d');
+        $ciDay = (int) date('j', strtotime($ciDateStr));
         if (!empty($invoices)) {
             $latestInv = end($invoices);
             $startDate = new \DateTime($latestInv->invoice_payment_month);
             $startDate->modify('+1 month');
         } else {
-            $ciDateStr = !empty($inmate->inmates_check_in_date) ? $inmate->inmates_check_in_date : date('Y-m-d');
             $ci = new \DateTime($ciDateStr);
-            $ciDay = (int) $ci->format('j');
             if ($ciDay >= 21) {
                 $ci->modify('first day of next month');
             } else {
@@ -979,11 +999,15 @@ class Inmates extends BaseController
         }
 
         $targetDate = new \DateTime(date('Y-m-01'));
+        if (!$hasExistingInvoices && $startDate > $targetDate) {
+            $targetDate = clone $startDate;
+        }
         $checkoutDate = (!empty($inmate->inmates_check_out_date) && $inmate->inmates_check_out_date !== '0000-00-00')
             ? new \DateTime($inmate->inmates_check_out_date)
             : null;
 
         $curr = clone $startDate;
+        $isFirstUninvoicedAdded = false;
         while ($curr <= $targetDate) {
             if ($checkoutDate && $curr > $checkoutDate) {
                 break;
@@ -992,11 +1016,27 @@ class Inmates extends BaseController
             $mKey = $curr->format('Y-m-01');
             if (!isset($invoicedMonths[$mKey])) {
                 $mName = $curr->format('F Y');
+                $periodLabel = $mName . ' Rent';
+                if (!$hasExistingInvoices && !$isFirstUninvoicedAdded && $ciDay >= 21) {
+                    $periodLabel = date('F Y', strtotime($ciDateStr)) . ' & ' . $mName . ' Rent';
+                }
                 $dueInfo = $this->resolveBillDueDateAndStatus($mKey, $inmate->inmates_check_in_date ?? '', 0);
 
                 // Exact backend rent calculation (split month prorate / effective tariff / vacating / checkin)
                 $calculatedRent = $this->calculateMonthRentForInmate($db, $inmate, $mKey, $currentMonthlyRent);
-                $totalPendingAmount += $calculatedRent;
+
+                $billCaution = 0.0;
+                $billAdmission = 0.0;
+                $includesOneTime = false;
+                if (!$hasExistingInvoices && !$isFirstUninvoicedAdded) {
+                    $billCaution = $resolvedOneTimeFees['caution_deposit'];
+                    $billAdmission = $resolvedOneTimeFees['admission_fee'];
+                    $includesOneTime = ($billCaution > 0 || $billAdmission > 0);
+                    $isFirstUninvoicedAdded = true;
+                }
+
+                $billTotal = round($calculatedRent + $billCaution + $billAdmission, 2);
+                $totalPendingAmount += $billTotal;
 
                 // Effective room occupied during this month
                 $effRoomId = $this->getEffectiveRoomId($db, $id, $mKey);
@@ -1004,21 +1044,26 @@ class Inmates extends BaseController
                 $effRoomLabel = ($effRoom ? 'Room ' . $effRoom->rooms_name : 'Hostel Bed') . ($effRoom && $effRoom->rooms_ac_type ? ' ' . $effRoom->rooms_ac_type : '') . ' Rent (Monthly)';
 
                 $pendingBills[] = [
-                    'month_key'         => $mKey,
-                    'month_name'        => $mName,
-                    'period'            => $mName . ' Rent',
-                    'room_label'        => $effRoomLabel,
-                    'rent_amount'       => '₹' . number_format($calculatedRent, 2),
-                    'rent_amount_num'   => $calculatedRent,
-                    'total_payable'     => '₹' . number_format($calculatedRent, 2),
-                    'total_payable_num' => $calculatedRent,
-                    'due_date'          => $dueInfo['due_date'],
-                    'is_overdue'        => $dueInfo['is_overdue'],
-                    'status'            => $dueInfo['status'],
-                    'is_partial'        => false,
-                    'invoice_id'        => null,
-                    'meals_included'    => true,
-                    'wifi_included'     => true,
+                    'month_key'              => $mKey,
+                    'month_name'             => $mName,
+                    'period'                 => $periodLabel,
+                    'room_label'             => $effRoomLabel,
+                    'rent_amount'            => '₹' . number_format($calculatedRent, 2),
+                    'rent_amount_num'        => $calculatedRent,
+                    'caution_deposit'        => '₹' . number_format($billCaution, 2),
+                    'caution_deposit_num'    => $billCaution,
+                    'admission_fee'          => '₹' . number_format($billAdmission, 2),
+                    'admission_fee_num'      => $billAdmission,
+                    'includes_one_time_fees' => $includesOneTime,
+                    'total_payable'          => '₹' . number_format($billTotal, 2),
+                    'total_payable_num'      => $billTotal,
+                    'due_date'               => $dueInfo['due_date'],
+                    'is_overdue'             => $dueInfo['is_overdue'],
+                    'status'                 => $dueInfo['status'],
+                    'is_partial'             => false,
+                    'invoice_id'             => null,
+                    'meals_included'         => true,
+                    'wifi_included'          => true,
                 ];
             }
 
@@ -1104,19 +1149,39 @@ class Inmates extends BaseController
         } else {
             $earliest = $pendingBills[0];
             $currentBill = [
-                'period'           => $earliest['period'],
-                'room_label'       => $earliest['room_label'],
-                'rent_amount'      => $earliest['rent_amount'],
-                'rent_amount_num'  => $earliest['rent_amount_num'],
-                'total_payable'    => '₹' . number_format($totalPendingAmount, 2),
-                'total_payable_num'=> $totalPendingAmount,
-                'status'           => $earliest['status'],
-                'is_paid'          => false,
-                'due_date'         => $earliest['due_date'],
-                'meals_included'   => true,
-                'wifi_included'    => true,
+                'period'                 => $earliest['period'],
+                'room_label'             => $earliest['room_label'],
+                'rent_amount'            => $earliest['rent_amount'],
+                'rent_amount_num'        => $earliest['rent_amount_num'],
+                'caution_deposit'        => $earliest['caution_deposit'] ?? '₹0.00',
+                'caution_deposit_num'    => $earliest['caution_deposit_num'] ?? 0,
+                'admission_fee'          => $earliest['admission_fee'] ?? '₹0.00',
+                'admission_fee_num'      => $earliest['admission_fee_num'] ?? 0,
+                'includes_one_time_fees' => !empty($earliest['includes_one_time_fees']),
+                'total_payable'          => '₹' . number_format($totalPendingAmount, 2),
+                'total_payable_num'      => $totalPendingAmount,
+                'status'                 => $earliest['status'],
+                'is_paid'                => false,
+                'due_date'               => $earliest['due_date'],
+                'meals_included'         => true,
+                'wifi_included'          => true,
             ];
         }
+
+        $storedCaution = (float) ($inmate->inmates_caution_deposit ?? 0);
+        $storedAdmission = (float) ($inmate->inmates_admission_fee ?? 0);
+        $oneTimeFeesPaid = false;
+        if ($firstInvoiceRow) {
+            $firstInvStatus = (int) $firstInvoiceRow->invoice_status;
+            $firstInvTotal = (float) $firstInvoiceRow->invoice_total;
+            $firstInvRent = (float) $firstInvoiceRow->invoice_rent;
+            if (($firstInvStatus === 1 || $firstInvStatus === 3) && ($storedCaution > 0 || $storedAdmission > 0) && $firstInvTotal > ($firstInvRent + 0.01)) {
+                $oneTimeFeesPaid = true;
+            }
+        }
+
+        $displayInmateCaution = $hasExistingInvoices ? $storedCaution : $resolvedOneTimeFees['caution_deposit'];
+        $displayInmateAdmission = $hasExistingInvoices ? $storedAdmission : $resolvedOneTimeFees['admission_fee'];
 
         $terms = [];
         if ($db->tableExists('saiyoojyam_terms_conditions')) {
@@ -1153,9 +1218,12 @@ class Inmates extends BaseController
                 'check_out_date'   => !empty($inmate->inmates_check_out_date) && $inmate->inmates_check_out_date !== '0000-00-00' ? date('d M Y', strtotime($inmate->inmates_check_out_date)) : '',
                 'duration_of_stay' => $inmate->inmates_duration_of_stay,
                 'status'           => $inmate->inmates_status,
-                'monthly_rent'     => $currentMonthlyRent,
-                'caution_deposit'  => (float) $inmate->inmates_caution_deposit,
-                'admission_fee'    => (float) $inmate->inmates_admission_fee,
+                'monthly_rent'               => $currentMonthlyRent,
+                'caution_deposit'            => $displayInmateCaution,
+                'admission_fee'              => $displayInmateAdmission,
+                'applicable_caution_deposit' => $resolvedOneTimeFees['caution_deposit'],
+                'applicable_admission_fee'   => $resolvedOneTimeFees['admission_fee'],
+                'one_time_fees_paid'         => $oneTimeFeesPaid,
             ],
             'current_bill'          => $currentBill,
             'pending_bills'         => $pendingBills,
@@ -1221,18 +1289,35 @@ class Inmates extends BaseController
 
         $currentTariff = $this->findTariffForRoom($db, $inmate->inmates_rooms, $inmate->inmates_building, $inmate->inmates_room_type);
         $fallbackMonthlyRent = $currentTariff && !empty($currentTariff->tariffs_price) ? (float) $currentTariff->tariffs_price : 200.00;
+        $buildingRow = $db->table('saiyoojyam_building')->where('building_id', (int) $inmate->inmates_building)->get()->getRow();
+        $hasExistingInvoice = $db->table('saiyoojyam_invoice')->where('invoice_inmates', (string) $inmateId)->countAllResults() > 0;
+        $oneTimeFees = $this->resolveInmateOneTimeFees($db, $inmate, $currentTariff, $buildingRow);
+        $firstCaution = $oneTimeFees['caution_deposit'];
+        $firstAdmission = $oneTimeFees['admission_fee'];
 
         if ($payAll && !empty($input['months']) && is_array($input['months'])) {
             $paidCount = 0;
             $totalSettledAmount = 0.0;
+            $isFirstPending = !$hasExistingInvoice;
             foreach ($input['months'] as $m) {
                 $mKey = is_array($m) ? ($m['month_key'] ?? '') : (string) $m;
                 $mInvId = is_array($m) && isset($m['invoice_id']) ? (int) $m['invoice_id'] : 0;
                 $calcRent = $this->calculateMonthRentForInmate($db, $inmate, $mKey, $fallbackMonthlyRent);
-                $mAmt = is_array($m) && isset($m['amount_num']) ? (float) $m['amount_num'] : $calcRent;
+                $expectedAmt = $isFirstPending ? round($calcRent + $firstCaution + $firstAdmission, 2) : $calcRent;
+                if (is_array($m) && isset($m['total_payable_num'])) {
+                    $mAmt = (float) $m['total_payable_num'];
+                } elseif (is_array($m) && isset($m['amount_num'])) {
+                    $mAmt = (float) $m['amount_num'];
+                } else {
+                    $mAmt = $expectedAmt;
+                }
 
                 if (!empty($mKey)) {
                     $this->settleSingleMonth($db, $inmateId, $mKey, $mAmt, $mInvId, $calcRent);
+                    if ($isFirstPending && ($firstCaution > 0 || $firstAdmission > 0)) {
+                        $this->syncInmateOneTimeFeesIfMissing($db, $inmate, $firstCaution, $firstAdmission);
+                    }
+                    $isFirstPending = false;
                     $totalSettledAmount += $mAmt;
                     $paidCount++;
                 }
@@ -1264,10 +1349,15 @@ class Inmates extends BaseController
 
         $calculatedMonthRent = $this->calculateMonthRentForInmate($db, $inmate, $monthKey, $fallbackMonthlyRent);
         if ($amount <= 0) {
-            $amount = $calculatedMonthRent;
+            $amount = !$hasExistingInvoice
+                ? round($calculatedMonthRent + $firstCaution + $firstAdmission, 2)
+                : $calculatedMonthRent;
         }
 
         $invId = $this->settleSingleMonth($db, $inmateId, $monthKey, $amount, $invoiceId, $calculatedMonthRent);
+        if (!$hasExistingInvoice && ($firstCaution > 0 || $firstAdmission > 0)) {
+            $this->syncInmateOneTimeFeesIfMissing($db, $inmate, $firstCaution, $firstAdmission);
+        }
         if ($db->tableExists('saiyoojyam_payments')) {
             $db->table('saiyoojyam_payments')->insert([
                 'payments_user_id'    => $inmateId,
@@ -1373,6 +1463,49 @@ class Inmates extends BaseController
             'is_overdue' => $isOverdue,
             'status'     => $statusLabel,
         ];
+    }
+
+    private function resolveInmateOneTimeFees($db, $inmate, $tariff = null, $building = null): array
+    {
+        $cautionDeposit = (float) ($inmate->inmates_caution_deposit ?? 0);
+        $admissionFee = (float) ($inmate->inmates_admission_fee ?? 0);
+
+        if ($cautionDeposit <= 0 && $tariff && !empty($tariff->tariffs_caution_deposit)) {
+            $cautionDeposit = (float) $tariff->tariffs_caution_deposit;
+        }
+        if ($admissionFee <= 0 && $tariff && !empty($tariff->tariffs_admission_fees)) {
+            $admissionFee = (float) $tariff->tariffs_admission_fees;
+        }
+
+        if (($cautionDeposit <= 0 || $admissionFee <= 0) && !$building && !empty($inmate->inmates_building)) {
+            $building = $db->table('saiyoojyam_building')->where('building_id', (int) $inmate->inmates_building)->get()->getRow();
+        }
+
+        if ($cautionDeposit <= 0 && $building && !empty($building->building_caution_deposit)) {
+            $cautionDeposit = (float) $building->building_caution_deposit;
+        }
+        if ($admissionFee <= 0 && $building && !empty($building->building_admission_fees)) {
+            $admissionFee = (float) $building->building_admission_fees;
+        }
+
+        return [
+            'caution_deposit' => round(max(0.0, $cautionDeposit), 2),
+            'admission_fee'   => round(max(0.0, $admissionFee), 2),
+        ];
+    }
+
+    private function syncInmateOneTimeFeesIfMissing($db, $inmate, float $cautionDeposit, float $admissionFee): void
+    {
+        $update = [];
+        if ((float) ($inmate->inmates_caution_deposit ?? 0) <= 0 && $cautionDeposit > 0) {
+            $update['inmates_caution_deposit'] = $cautionDeposit;
+        }
+        if ((float) ($inmate->inmates_admission_fee ?? 0) <= 0 && $admissionFee > 0) {
+            $update['inmates_admission_fee'] = $admissionFee;
+        }
+        if (!empty($update)) {
+            $db->table('saiyoojyam_inmates')->where('inmates_id', (int) $inmate->inmates_id)->update($update);
+        }
     }
 
     private function calculateMonthRentForInmate($db, $inmate, $monthKey, $fallbackRent = 0.0)

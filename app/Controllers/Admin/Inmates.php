@@ -2811,7 +2811,10 @@ $joins = array(
                     "is_used"    => 0,
                 ]);
 
-                $portalUrl = "http://localhost:3000";
+                $host = strtolower((string) ($_SERVER["HTTP_HOST"] ?? ""));
+                $isLocal = $host === "" || str_contains($host, "localhost") || str_contains($host, "127.0.0.1");
+                $defaultPortalUrl = $isLocal ? "http://localhost:3000" : "https://saiyoojyam.com";
+                $portalUrl = rtrim((string) env("FRONTEND_URL", $defaultPortalUrl), "/");
                 $setPasswordUrl = $portalUrl . "/?reset_token=" . urlencode($resetToken) . "&email=" . urlencode($normalizedEmail);
 
                 $emailService = $this->initBookingEmailService();

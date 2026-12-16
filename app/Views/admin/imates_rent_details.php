@@ -1418,8 +1418,9 @@ $(document).ready(function () {
 
     const currentYear = new Date().getFullYear();
     const currentMonth = new Date().getMonth() + 1;
+    const startYear = Math.min(2020, currentYear - 1);
 
-    for (let y = currentYear - 1; y <= currentYear + 2; y++) {
+    for (let y = startYear; y <= currentYear + 2; y++) {
         $('#yearSelect').append(`<option value="${y}">${y}</option>`);
     }
     $('#yearSelect').val(currentYear);

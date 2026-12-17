@@ -479,10 +479,10 @@ class Inmates extends BaseController
             }
 
             $email = trim((string)$this->request->getPost('inmates_email'));
-            if (!empty($email) && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            if (empty($email) || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 $this->session->setFlashdata('alert', [
                     'type' => 'error',
-                    'msg'  => 'Please enter a valid email address.',
+                    'msg'  => empty($email) ? 'Email address is required.' : 'Please enter a valid email address.',
                 ]);
                 return redirect()->to(site_url('Admin/Inmates/Edit/' . $id));
             }
@@ -3368,7 +3368,8 @@ $joins = array(
             'K1' => 'Place of Work / College',
             'L1' => 'Guardian Name',
             'M1' => 'Relation',
-            'N1' => 'Guardian Contact'
+            'N1' => 'Guardian Contact',
+            'O1' => 'Inmate UID (Optional - For Update)'
         ];
 
         foreach ($headers as $cell => $text) {
@@ -3420,11 +3421,12 @@ $joins = array(
             $sheet->setCellValue('L' . $rowIndex, $sample[7]);
             $sheet->setCellValue('M' . $rowIndex, $sample[8]);
             $sheet->setCellValueExplicit('N' . $rowIndex, $sample[9], \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+            $sheet->setCellValue('O' . $rowIndex, '');
 
             $rowIndex++;
         }
 
-        foreach (range('A', 'N') as $col) {
+        foreach (range('A', 'O') as $col) {
             $sheet->getColumnDimension($col)->setAutoSize(true);
         }
 
@@ -3505,7 +3507,8 @@ $joins = array(
             ['Place of Work / College', 'Optional', 'Company or college name.'],
             ['Guardian Name', 'Optional', 'Parent or guardian full name.'],
             ['Relation', 'Optional', 'e.g., Father, Mother, Guardian.'],
-            ['Guardian Contact', 'Optional', 'Emergency contact phone number.']
+            ['Guardian Contact', 'Optional', 'Emergency contact phone number.'],
+            ['Inmate UID', 'Optional (Update)', 'Existing resident UID (e.g., IN000123) to update their record when "Update existing inmates" is enabled. Matching also works by Phone, Email, or Name + Room without creating duplicates.']
         ];
 
         $iRow = 2;
@@ -3560,6 +3563,7 @@ $joins = array(
         }
 
         $skipDuplicates = ($this->request->getPost('skip_duplicates') == '1');
+        $updateExisting = ($this->request->getPost('update_existing') == '1');
         $ignoreCapacity = ($this->request->getPost('ignore_capacity') == '1');
 
         $normalize = static function ($value): string {
@@ -3567,6 +3571,7 @@ $joins = array(
         };
 
         $colMap = [
+            'uid'              => null,
             'name'             => 0,
             'age'              => 1,
             'phone'            => 2,
@@ -3594,7 +3599,14 @@ $joins = array(
                 if ($colName === '') continue;
 
                 // Check specific/prefixed columns BEFORE generic 'building' / 'room' / 'name' / 'phone' / 'age'
-                if ((str_contains($colName, 'guardian') || str_contains($colName, 'parent') || str_contains($colName, 'emergency')) && (str_contains($colName, 'contact') || str_contains($colName, 'phone') || str_contains($colName, 'mobile') || str_contains($colName, 'number'))) {
+                if (
+                    preg_match('/\b(uid|inmate uid|inmate_uid|booking uid|inmate id|ref no|reference)\b/', $colName) &&
+                    !str_contains($colName, 'building') &&
+                    !str_contains($colName, 'room')
+                ) {
+                    $map['uid'] = $cIdx;
+                    $matchedCount++;
+                } elseif ((str_contains($colName, 'guardian') || str_contains($colName, 'parent') || str_contains($colName, 'emergency')) && (str_contains($colName, 'contact') || str_contains($colName, 'phone') || str_contains($colName, 'mobile') || str_contains($colName, 'number'))) {
                     $map['guardian_contact'] = $cIdx;
                     $matchedCount++;
                 } elseif ((str_contains($colName, 'guardian') || str_contains($colName, 'parent')) && str_contains($colName, 'name')) {
@@ -3841,19 +3853,24 @@ $joins = array(
             }
         }
 
-        // Preload active/pending inmates from DB for strict duplicate prevention
+        // Preload active/pending inmates from DB for strict duplicate prevention & updates
         $existingInmates = $db->table('saiyoojyam_inmates')
-            ->select('inmates_id, inmates_uid, inmates_name, inmates_phone_no, inmates_email, inmates_building, inmates_rooms, inmates_status')
+            ->select('inmates_id, inmates_uid, inmates_name, inmates_age, inmates_phone_no, inmates_whats_app_number, inmates_email, inmates_building, inmates_room_type, inmates_rooms, inmates_check_in_date, inmates_check_out_date, inmates_duration_of_stay, inmates_place_of_work, inmates_guardian_name, inmates_relation, inmates_guardian_contact, inmates_tariffs, inmates_admission_fee, inmates_caution_deposit, inmates_user_id, inmates_status')
             ->whereIn('inmates_status', ['active', 'pending'])
             ->get()
             ->getResult();
 
-        $existingPhones = [];
-        $existingEmails = [];
-        $existingNameAndRoom = [];
+        $existingByUid        = [];
+        $existingPhones       = [];
+        $existingEmails       = [];
+        $existingNameAndRoom  = [];
         $existingNameAndPhone = [];
 
         foreach ($existingInmates as $ex) {
+            $rawUidKey = strtoupper(trim((string)($ex->inmates_uid ?? '')));
+            if ($rawUidKey !== '') {
+                $existingByUid[$rawUidKey] = $ex;
+            }
             $rawP = trim((string)$ex->inmates_phone_no);
             if (!empty($rawP)) {
                 $existingPhones[$rawP] = $ex;
@@ -3878,12 +3895,14 @@ $joins = array(
         }
 
         // In-memory collections to prevent duplicate rows within the uploaded spreadsheet itself
+        $seenFileUids         = [];
         $seenFilePhones       = [];
         $seenFileEmails       = [];
         $seenFileNameAndRoom  = [];
         $seenFileNameAndPhone = [];
 
         $importedCount         = 0;
+        $updatedCount          = 0;
         $skippedCount          = 0;
         $createdBuildingsCount = 0;
         $createdRoomTypesCount = 0;
@@ -3909,6 +3928,7 @@ $joins = array(
             $nonEmpty = array_filter($row, function($v) { return trim((string)$v) !== ''; });
             if (empty($nonEmpty)) continue;
 
+            $rawUid          = ($colMap['uid'] !== null && isset($row[$colMap['uid']])) ? strtoupper(trim((string)$row[$colMap['uid']])) : '';
             $name            = isset($colMap['name']) ? trim((string)($row[$colMap['name']] ?? '')) : '';
             $age             = isset($colMap['age']) ? trim((string)($row[$colMap['age']] ?? '')) : '';
             $phone           = isset($colMap['phone']) ? trim((string)($row[$colMap['phone']] ?? '')) : '';
@@ -3931,6 +3951,41 @@ $joins = array(
             }
             if (empty($whatsapp) && !empty($phone)) {
                 $whatsapp = $phone;
+            }
+
+            // Pre-check if row matches an existing inmate by UID (so partial UID updates can keep existing Building/Room/Name if blank)
+            $uidMatchedInmate = null;
+            if ($rawUid !== '') {
+                if (isset($seenFileUids[$rawUid])) {
+                    $prevRow = $seenFileUids[$rawUid];
+                    $skippedCount++;
+                    $logs[] = [
+                        'row'     => $rowNum,
+                        'status'  => 'skipped',
+                        'message' => "Row $rowNum: Duplicate in spreadsheet skipped. UID '{$rawUid}' was already entered in row {$prevRow}."
+                    ];
+                    continue;
+                }
+                if (isset($existingByUid[$rawUid])) {
+                    $uidMatchedInmate = $existingByUid[$rawUid];
+                    if ($name === '') {
+                        $name = trim((string)$uidMatchedInmate->inmates_name);
+                    }
+                    if ($rawBuilding === '' && !empty($uidMatchedInmate->inmates_building)) {
+                        $rawBuilding = (string)$uidMatchedInmate->inmates_building;
+                    }
+                    if ($rawRoom === '' && !empty($uidMatchedInmate->inmates_rooms)) {
+                        $rawRoom = (string)$uidMatchedInmate->inmates_rooms;
+                    }
+                } elseif ($updateExisting) {
+                    $skippedCount++;
+                    $logs[] = [
+                        'row'     => $rowNum,
+                        'status'  => 'skipped',
+                        'message' => "Row $rowNum: Inmate UID '{$rawUid}' not found among active residents."
+                    ];
+                    continue;
+                }
             }
 
             // 1. Validate required fields (Full Name, Building Name, Room Name)
@@ -3982,9 +4037,9 @@ $joins = array(
             $cleanPhoneDigits = preg_replace('/\D/', '', $phone);
             $normPhone10 = (strlen($cleanPhoneDigits) >= 10) ? substr($cleanPhoneDigits, -10) : $cleanPhoneDigits;
             $cleanEmail = strtolower($email);
-            $cleanName = strtolower($name);
+            $cleanName = strtolower(preg_replace('/\s+/', ' ', $name));
 
-            // A. Check duplicates WITHIN the uploaded file itself
+            // A. Check duplicates WITHIN the uploaded file itself (always enforced, even in update mode)
             if (!empty($normPhone10) && isset($seenFilePhones[$normPhone10])) {
                 $prevRow = $seenFilePhones[$normPhone10];
                 $skippedCount++;
@@ -4019,39 +4074,74 @@ $joins = array(
                 continue;
             }
 
-            // B. Check duplicates against existing active/pending residents in Database
-            if (!empty($normPhone10) && (isset($existingPhones[$normPhone10]) || isset($existingPhones[$phone]))) {
-                $conflict = $existingPhones[$normPhone10] ?? $existingPhones[$phone];
-                $skippedCount++;
-                $logs[] = [
-                    'row'     => $rowNum,
-                    'status'  => 'skipped',
-                    'message' => "Row $rowNum: Duplicate resident skipped ('{$name}'). Phone number '{$phone}' is already registered to active resident {$conflict->inmates_name} ({$conflict->inmates_uid})."
-                ];
-                continue;
+            // B. Match existing resident / Check duplicates against DB
+            $matchedInmate = $uidMatchedInmate;
+            if (!$matchedInmate && !empty($normPhone10) && (isset($existingPhones[$normPhone10]) || isset($existingPhones[$phone]))) {
+                $matchedInmate = $existingPhones[$normPhone10] ?? $existingPhones[$phone];
             }
-
-            if (!empty($cleanEmail) && isset($existingEmails[$cleanEmail])) {
-                $conflict = $existingEmails[$cleanEmail];
-                $skippedCount++;
-                $logs[] = [
-                    'row'     => $rowNum,
-                    'status'  => 'skipped',
-                    'message' => "Row $rowNum: Duplicate resident skipped ('{$name}'). Email '{$email}' is already registered to active resident {$conflict->inmates_name} ({$conflict->inmates_uid})."
-                ];
-                continue;
+            if (!$matchedInmate && !empty($cleanEmail) && isset($existingEmails[$cleanEmail])) {
+                $matchedInmate = $existingEmails[$cleanEmail];
             }
-
             $dbNpKey = !empty($normPhone10) ? ($cleanName . '_' . $normPhone10) : '';
-            if (!empty($dbNpKey) && isset($existingNameAndPhone[$dbNpKey])) {
-                $conflict = $existingNameAndPhone[$dbNpKey];
-                $skippedCount++;
-                $logs[] = [
-                    'row'     => $rowNum,
-                    'status'  => 'skipped',
-                    'message' => "Row $rowNum: Duplicate resident skipped ('{$name}'). Resident already registered with ID {$conflict->inmates_uid}."
-                ];
-                continue;
+            if (!$matchedInmate && !empty($dbNpKey) && isset($existingNameAndPhone[$dbNpKey])) {
+                $matchedInmate = $existingNameAndPhone[$dbNpKey];
+            }
+
+            if ($matchedInmate) {
+                if (!$updateExisting) {
+                    $conflictReason = "already registered ({$matchedInmate->inmates_name}, {$matchedInmate->inmates_uid})";
+                    if (!empty($normPhone10) && (isset($existingPhones[$normPhone10]) || isset($existingPhones[$phone]))) {
+                        $conflictReason = "Phone number '{$phone}' is already registered to active resident {$matchedInmate->inmates_name} ({$matchedInmate->inmates_uid})";
+                    } elseif (!empty($cleanEmail) && isset($existingEmails[$cleanEmail])) {
+                        $conflictReason = "Email '{$email}' is already registered to active resident {$matchedInmate->inmates_name} ({$matchedInmate->inmates_uid})";
+                    }
+                    $skippedCount++;
+                    $logs[] = [
+                        'row'     => $rowNum,
+                        'status'  => 'skipped',
+                        'message' => "Row $rowNum: Duplicate resident skipped ('{$name}'). {$conflictReason}."
+                    ];
+                    continue;
+                }
+
+                // In update mode, verify provided Phone / Email / Name+Phone do NOT collide with a DIFFERENT resident
+                $targetId = (int)$matchedInmate->inmates_id;
+                if (!empty($normPhone10)) {
+                    $phoneOwner = $existingPhones[$normPhone10] ?? ($existingPhones[$phone] ?? null);
+                    if ($phoneOwner && (int)$phoneOwner->inmates_id !== $targetId) {
+                        $skippedCount++;
+                        $logs[] = [
+                            'row'     => $rowNum,
+                            'status'  => 'skipped',
+                            'message' => "Row $rowNum: Duplicate conflict skipped ('{$name}'). Phone '{$phone}' already belongs to another resident ({$phoneOwner->inmates_name}, {$phoneOwner->inmates_uid})."
+                        ];
+                        continue;
+                    }
+                }
+                if (!empty($cleanEmail)) {
+                    $emailOwner = $existingEmails[$cleanEmail] ?? null;
+                    if ($emailOwner && (int)$emailOwner->inmates_id !== $targetId) {
+                        $skippedCount++;
+                        $logs[] = [
+                            'row'     => $rowNum,
+                            'status'  => 'skipped',
+                            'message' => "Row $rowNum: Duplicate conflict skipped ('{$name}'). Email '{$email}' already belongs to another resident ({$emailOwner->inmates_name}, {$emailOwner->inmates_uid})."
+                        ];
+                        continue;
+                    }
+                }
+                if (!empty($dbNpKey)) {
+                    $npOwner = $existingNameAndPhone[$dbNpKey] ?? null;
+                    if ($npOwner && (int)$npOwner->inmates_id !== $targetId) {
+                        $skippedCount++;
+                        $logs[] = [
+                            'row'     => $rowNum,
+                            'status'  => 'skipped',
+                            'message' => "Row $rowNum: Duplicate conflict skipped ('{$name}'). Name & phone already belong to another resident ({$npOwner->inmates_uid})."
+                        ];
+                        continue;
+                    }
+                }
             }
 
             // 3. Resolve Building (or insert if it does not exist)
@@ -4340,40 +4430,59 @@ $joins = array(
             }
 
             if (isset($existingNameAndRoom[$nrKey])) {
-                $conflict = $existingNameAndRoom[$nrKey];
-                $skippedCount++;
-                $logs[] = [
-                    'row'     => $rowNum,
-                    'status'  => 'skipped',
-                    'message' => "Row $rowNum: Duplicate resident skipped ('{$name}'). Resident is already active in Room '{$matchedRoom->rooms_name}' ({$conflict->inmates_uid})."
-                ];
-                continue;
+                $nrOwner = $existingNameAndRoom[$nrKey];
+                if (!$matchedInmate) {
+                    if ($updateExisting) {
+                        $matchedInmate = $nrOwner;
+                    } else {
+                        $skippedCount++;
+                        $logs[] = [
+                            'row'     => $rowNum,
+                            'status'  => 'skipped',
+                            'message' => "Row $rowNum: Duplicate resident skipped ('{$name}'). Resident is already active in Room '{$matchedRoom->rooms_name}' ({$nrOwner->inmates_uid})."
+                        ];
+                        continue;
+                    }
+                } elseif ((int)$nrOwner->inmates_id !== (int)$matchedInmate->inmates_id) {
+                    $skippedCount++;
+                    $logs[] = [
+                        'row'     => $rowNum,
+                        'status'  => 'skipped',
+                        'message' => "Row $rowNum: Duplicate conflict skipped ('{$name}'). Another resident ({$nrOwner->inmates_uid}) is already active with the same name in Room '{$matchedRoom->rooms_name}'."
+                    ];
+                    continue;
+                }
             }
 
-            // 5. Parse Dates
+            // 5. Parse Dates & Duration (preserving existing values when blank during update)
             $checkInDate = $this->parseInmateDate($rawJoinDate);
             if (!$checkInDate) {
-                $checkInDate = date('Y-m-d');
+                $checkInDate = ($matchedInmate && !empty($matchedInmate->inmates_check_in_date) && $matchedInmate->inmates_check_in_date !== '0000-00-00')
+                    ? $matchedInmate->inmates_check_in_date
+                    : date('Y-m-d');
             }
 
-            // Duration
-            $durationId = 2; // Long term default
             if (!empty($rawDuration)) {
-                if (stripos($rawDuration, 'short') !== false || $rawDuration == '1') {
-                    $durationId = 1;
-                }
+                $durationId = (stripos($rawDuration, 'short') !== false || $rawDuration == '1') ? 1 : 2;
+            } else {
+                $durationId = $matchedInmate ? (int)($matchedInmate->inmates_duration_of_stay ?: 2) : 2;
             }
 
             $checkOutDate = '0000-00-00';
-            if ($durationId === 1 && !empty($rawCheckoutDate)) {
-                $coParsed = $this->parseInmateDate($rawCheckoutDate);
-                if ($coParsed && strtotime($coParsed) > strtotime($checkInDate)) {
-                    $checkOutDate = $coParsed;
+            if ($durationId === 1) {
+                if (!empty($rawCheckoutDate)) {
+                    $coParsed = $this->parseInmateDate($rawCheckoutDate);
+                    if ($coParsed && strtotime($coParsed) > strtotime($checkInDate)) {
+                        $checkOutDate = $coParsed;
+                    }
+                } elseif ($matchedInmate && !empty($matchedInmate->inmates_check_out_date) && $matchedInmate->inmates_check_out_date !== '0000-00-00') {
+                    $checkOutDate = $matchedInmate->inmates_check_out_date;
                 }
             }
 
-            // 6. Capacity check if !ignoreCapacity
-            if (!$ignoreCapacity) {
+            // 6. Capacity check if !ignoreCapacity (for new inserts or room transfers)
+            $isRoomChanged = ($matchedInmate && (int)$matchedInmate->inmates_rooms !== $roomId);
+            if (!$ignoreCapacity && (!$matchedInmate || $isRoomChanged)) {
                 $occupied = $this->common_model->CountOccupiedInRoom($roomId, $checkInDate, $checkOutDate);
                 $capacity = (int)$matchedRoom->rooms_capacity;
                 if ($capacity > 0 && $occupied >= $capacity) {
@@ -4420,7 +4529,252 @@ $joins = array(
                 if ($cautDep <= 0) $cautDep = (float)$matchedBuilding->building_caution_deposit;
             }
 
-            // 8. Insert Inmate
+            // 8A. Update existing matched inmate (when update_existing is enabled)
+            if ($matchedInmate && $updateExisting) {
+                $targetId = (int)$matchedInmate->inmates_id;
+                $finalAge = ($age !== '') ? $ageInt : (int)($matchedInmate->inmates_age ?? 0);
+                $finalPhone = ($phone !== '') ? $phone : trim((string)($matchedInmate->inmates_phone_no ?? ''));
+                $finalWhatsapp = ($whatsapp !== '') ? $whatsapp : trim((string)($matchedInmate->inmates_whats_app_number ?? $finalPhone));
+                $finalEmail = ($email !== '') ? $email : trim((string)($matchedInmate->inmates_email ?? ''));
+                $finalWork = ($work !== '') ? $work : trim((string)($matchedInmate->inmates_place_of_work ?? ''));
+                $finalGuardianName = ($guardianName !== '') ? $guardianName : trim((string)($matchedInmate->inmates_guardian_name ?? ''));
+                $finalRelation = ($relation !== '') ? $relation : trim((string)($matchedInmate->inmates_relation ?? ''));
+                $finalGuardianContact = ($guardianContact !== '') ? $guardianContact : trim((string)($matchedInmate->inmates_guardian_contact ?? ''));
+                $finalCautionDep = ($rawCautionDep !== '') ? $cautDep : (float)($matchedInmate->inmates_caution_deposit ?? $cautDep);
+
+                // Verify email does not collide in auth_identities with another active/pending resident
+                $userId = (int)($matchedInmate->inmates_user_id ?? 0);
+                if (!empty($finalEmail) && $db->tableExists('auth_identities')) {
+                    $existingIdentity = $db->table('auth_identities')
+                        ->where('type', 'email_password')
+                        ->where('LOWER(secret)', strtolower($finalEmail))
+                        ->get()
+                        ->getRow();
+
+                    if ($existingIdentity && (int)$existingIdentity->user_id !== $userId) {
+                        $otherResident = $db->table('saiyoojyam_inmates')
+                            ->where('inmates_id !=', $targetId)
+                            ->where('inmates_user_id', (int)$existingIdentity->user_id)
+                            ->whereIn('inmates_status', ['active', 'pending'])
+                            ->get()
+                            ->getRow();
+
+                        if ($otherResident) {
+                            $skippedCount++;
+                            $logs[] = [
+                                'row'     => $rowNum,
+                                'status'  => 'skipped',
+                                'message' => "Row $rowNum: Duplicate conflict skipped ('{$name}'). Email '{$finalEmail}' belongs to another resident ({$otherResident->inmates_uid})."
+                            ];
+                            continue;
+                        }
+                    }
+                }
+
+                $updateData = [
+                    'inmates_name'             => $name,
+                    'inmates_age'              => $finalAge,
+                    'inmates_building'         => $bId,
+                    'inmates_room_type'        => $roomTypeId,
+                    'inmates_rooms'            => $roomId,
+                    'inmates_check_in_date'    => $checkInDate,
+                    'inmates_check_out_date'   => $checkOutDate,
+                    'inmates_duration_of_stay' => $durationId,
+                    'inmates_phone_no'         => $finalPhone,
+                    'inmates_email'            => $finalEmail,
+                    'inmates_whats_app_number' => $finalWhatsapp,
+                    'inmates_guardian_name'    => $finalGuardianName,
+                    'inmates_relation'         => $finalRelation,
+                    'inmates_guardian_contact' => $finalGuardianContact,
+                    'inmates_place_of_work'    => $finalWork,
+                    'inmates_caution_deposit'  => $finalCautionDep,
+                ];
+
+                if ($tariffId > 0) {
+                    $updateData['inmates_tariffs'] = $tariffId;
+                }
+
+                if ($isRoomChanged) {
+                    $oldRoomId = (int)$matchedInmate->inmates_rooms;
+                    $oldRoomRow = $roomMapById[$oldRoomId] ?? null;
+                    $oldTariff = $this->findTariffForRoom(
+                        $oldRoomId,
+                        $oldRoomRow ? $oldRoomRow->rooms_building : $matchedInmate->inmates_building,
+                        $oldRoomRow ? $oldRoomRow->rooms_type : $matchedInmate->inmates_room_type
+                    );
+                    $newTariff = $this->findTariffForRoom($roomId, $bId, $roomTypeId);
+
+                    try {
+                        $this->common_model->InsertData('saiyoojyam_inmate_room_history', [
+                            'room_history_inmates_id'       => $targetId,
+                            'room_history_old_room'         => $oldRoomId,
+                            'room_history_new_room'         => $roomId,
+                            'room_history_old_tariff_price' => !empty($oldTariff) ? (float)$oldTariff->tariffs_price : 0,
+                            'room_history_new_tariff_price' => !empty($newTariff) ? (float)$newTariff->tariffs_price : 0,
+                            'room_history_effective_month'  => date('Y-m'),
+                            'room_history_effective_date'   => date('Y-m-d'),
+                            'room_history_created_at'       => $now,
+                        ]);
+                        if (!empty($newTariff)) {
+                            $updateData['inmates_tariffs'] = (int)$newTariff->tariffs_id;
+                        }
+                    } catch (\Throwable $rhEx) {}
+                }
+
+                try {
+                    $this->common_model->EditData($updateData, ['inmates_id' => $targetId], 'saiyoojyam_inmates');
+                } catch (\Throwable $dbEx) {
+                    $skippedCount++;
+                    $logs[] = [
+                        'row'     => $rowNum,
+                        'status'  => 'skipped',
+                        'message' => "Row $rowNum: Database error while updating '{$name}': " . $dbEx->getMessage()
+                    ];
+                    continue;
+                }
+
+                $oldCheckout = $matchedInmate->inmates_check_out_date ?? null;
+                if (!empty($checkOutDate) && $checkOutDate !== $oldCheckout) {
+                    try {
+                        $this->syncCheckoutExtensionRent($targetId, $oldCheckout, $checkOutDate);
+                    } catch (\Throwable $e) {}
+                }
+
+                // Sync updated email & name to auth_identities / saiyoojyam_users
+                if ($userId <= 0 && !empty($matchedInmate->inmates_email) && $db->tableExists('auth_identities')) {
+                    try {
+                        $identRow = $db->table('auth_identities')
+                            ->where('type', 'email_password')
+                            ->where('LOWER(secret)', strtolower($matchedInmate->inmates_email))
+                            ->get()
+                            ->getRow();
+                        if ($identRow) {
+                            $userId = (int)$identRow->user_id;
+                            $db->table('saiyoojyam_inmates')->where('inmates_id', $targetId)->update(['inmates_user_id' => $userId]);
+                        }
+                    } catch (\Throwable $e) {}
+                }
+                if ($userId > 0 && !empty($finalEmail)) {
+                    try {
+                        if ($db->tableExists('auth_identities')) {
+                            $curIdent = $db->table('auth_identities')
+                                ->where('user_id', $userId)
+                                ->where('type', 'email_password')
+                                ->get()
+                                ->getRow();
+                            if ($curIdent) {
+                                $db->table('auth_identities')->where('id', (int)$curIdent->id)->update([
+                                    'secret'     => $finalEmail,
+                                    'updated_at' => $now,
+                                ]);
+                            }
+                        }
+                        if ($db->tableExists('saiyoojyam_users')) {
+                            $db->table('saiyoojyam_users')->where('users_id', $userId)->update([
+                                'users_email' => $finalEmail,
+                                'users_name'  => $name,
+                            ]);
+                        }
+                    } catch (\Throwable $e) {}
+                }
+
+                // Customer table sync
+                if (!empty($finalEmail) && $db->tableExists("saiyoojyam_customers")) {
+                    try {
+                        $cust = $db->table("saiyoojyam_customers")->where("customer_email", $finalEmail)->get()->getRow();
+                        if ($cust) {
+                            $db->table("saiyoojyam_customers")->where("customer_id", $cust->customer_id)->update([
+                                "customer_name"  => $name,
+                                "customer_phone" => $finalPhone,
+                                "updated_at"     => $now,
+                            ]);
+                        } else {
+                            $db->table("saiyoojyam_customers")->insert([
+                                "customer_name"  => $name,
+                                "customer_email" => $finalEmail,
+                                "customer_phone" => $finalPhone,
+                                "created_at"     => $now,
+                                "updated_at"     => $now,
+                            ]);
+                        }
+                    } catch (\Throwable $e) {}
+                }
+
+                // Refresh in-memory & per-file caches so later rows cannot duplicate or collide
+                $oldPhone = trim((string)($matchedInmate->inmates_phone_no ?? ''));
+                $oldPhoneDigits = preg_replace('/\D/', '', $oldPhone);
+                $oldNormPhone10 = (strlen($oldPhoneDigits) >= 10) ? substr($oldPhoneDigits, -10) : $oldPhoneDigits;
+                $oldEmailLower = strtolower(trim((string)($matchedInmate->inmates_email ?? '')));
+                $oldNameLower = strtolower(preg_replace('/\s+/', ' ', trim((string)($matchedInmate->inmates_name ?? ''))));
+                $oldNrKey = $oldNameLower . '_' . (int)$matchedInmate->inmates_building . '_' . (int)$matchedInmate->inmates_rooms;
+                $oldNpKey = !empty($oldNormPhone10) ? ($oldNameLower . '_' . $oldNormPhone10) : '';
+
+                if ($oldPhone !== '' && isset($existingPhones[$oldPhone]) && (int)$existingPhones[$oldPhone]->inmates_id === $targetId) unset($existingPhones[$oldPhone]);
+                if ($oldNormPhone10 !== '' && isset($existingPhones[$oldNormPhone10]) && (int)$existingPhones[$oldNormPhone10]->inmates_id === $targetId) unset($existingPhones[$oldNormPhone10]);
+                if ($oldEmailLower !== '' && isset($existingEmails[$oldEmailLower]) && (int)$existingEmails[$oldEmailLower]->inmates_id === $targetId) unset($existingEmails[$oldEmailLower]);
+                if (isset($existingNameAndRoom[$oldNrKey]) && (int)$existingNameAndRoom[$oldNrKey]->inmates_id === $targetId) unset($existingNameAndRoom[$oldNrKey]);
+                if ($oldNpKey !== '' && isset($existingNameAndPhone[$oldNpKey]) && (int)$existingNameAndPhone[$oldNpKey]->inmates_id === $targetId) unset($existingNameAndPhone[$oldNpKey]);
+
+                $finalPhoneDigits = preg_replace('/\D/', '', $finalPhone);
+                $finalNormPhone10 = (strlen($finalPhoneDigits) >= 10) ? substr($finalPhoneDigits, -10) : $finalPhoneDigits;
+                $finalEmailLower = strtolower($finalEmail);
+                $finalNpKey = !empty($finalNormPhone10) ? ($cleanName . '_' . $finalNormPhone10) : '';
+
+                if (!empty($matchedInmate->inmates_uid)) {
+                    $seenFileUids[strtoupper(trim((string)$matchedInmate->inmates_uid))] = $rowNum;
+                }
+                if ($rawUid !== '') {
+                    $seenFileUids[$rawUid] = $rowNum;
+                }
+                if (!empty($finalNormPhone10)) {
+                    $seenFilePhones[$finalNormPhone10] = $rowNum;
+                }
+                if (!empty($finalPhone)) {
+                    $seenFilePhones[$finalPhone] = $rowNum;
+                }
+                if (!empty($finalEmailLower)) {
+                    $seenFileEmails[$finalEmailLower] = $rowNum;
+                }
+                $seenFileNameAndRoom[$nrKey] = $rowNum;
+                if (!empty($finalNpKey)) {
+                    $seenFileNameAndPhone[$finalNpKey] = $rowNum;
+                }
+
+                $updatedStub = (object)array_merge((array)$matchedInmate, $updateData, ['inmates_id' => $targetId]);
+                if (!empty($updatedStub->inmates_uid)) {
+                    $existingByUid[strtoupper(trim((string)$updatedStub->inmates_uid))] = $updatedStub;
+                }
+                if (!empty($finalNormPhone10)) {
+                    $existingPhones[$finalNormPhone10] = $updatedStub;
+                }
+                if (!empty($finalPhone)) {
+                    $existingPhones[$finalPhone] = $updatedStub;
+                }
+                if (!empty($finalEmailLower)) {
+                    $existingEmails[$finalEmailLower] = $updatedStub;
+                }
+                $existingNameAndRoom[$nrKey] = $updatedStub;
+                if (!empty($finalNpKey)) {
+                    $existingNameAndPhone[$finalNpKey] = $updatedStub;
+                }
+
+                $autoNotes = [];
+                if ($buildingCreatedNow) $autoNotes[] = 'New Building created';
+                if ($roomTypeCreatedNow) $autoNotes[] = 'New Room Type created';
+                if ($roomCreatedNow)     $autoNotes[] = 'New Room created';
+                if ($isRoomChanged)      $autoNotes[] = 'Room transferred';
+                $autoSuffix = !empty($autoNotes) ? ' [' . implode(', ', $autoNotes) . ']' : '';
+
+                $updatedCount++;
+                $logs[] = [
+                    'row'     => $rowNum,
+                    'status'  => 'updated',
+                    'message' => "Row $rowNum: Resident '{$name}' updated successfully (Ref: {$matchedInmate->inmates_uid}, Room: {$matchedRoom->rooms_name}, {$matchedBuilding->building_name}).{$autoSuffix}"
+                ];
+                continue;
+            }
+
+            // 8B. Insert New Inmate
             $insertData = [
                 'inmates_uid'              => '',
                 'inmates_name'             => $name,
@@ -4490,6 +4844,7 @@ $joins = array(
                 }
 
                 // Register into in-memory collections so later rows in the same spreadsheet cannot duplicate this entry
+                $seenFileUids[strtoupper($uid)] = $rowNum;
                 if (!empty($normPhone10)) {
                     $seenFilePhones[$normPhone10] = $rowNum;
                 }
@@ -4505,14 +4860,11 @@ $joins = array(
                 }
 
                 // Register into database cache so subsequent checks in the loop reflect this newly added resident
-                $inmateStub = (object)[
-                    'inmates_name'     => $name,
-                    'inmates_uid'      => $uid,
-                    'inmates_phone_no' => $phone,
-                    'inmates_email'    => $email,
-                    'inmates_building' => $bId,
-                    'inmates_rooms'    => $roomId
-                ];
+                $inmateStub = (object)array_merge($insertData, [
+                    'inmates_id'  => (int)$newId,
+                    'inmates_uid' => $uid,
+                ]);
+                $existingByUid[strtoupper($uid)] = $inmateStub;
                 if (!empty($normPhone10)) {
                     $existingPhones[$normPhone10] = $inmateStub;
                 }
@@ -4549,18 +4901,19 @@ $joins = array(
             }
         }
 
-        $overallStatus = ($importedCount > 0);
+        $overallStatus = (($importedCount + $updatedCount) > 0);
         $extraParts = [];
         if ($createdBuildingsCount > 0) $extraParts[] = "{$createdBuildingsCount} building(s) created";
         if ($createdRoomTypesCount > 0) $extraParts[] = "{$createdRoomTypesCount} room type(s) created";
         if ($createdRoomsCount > 0)     $extraParts[] = "{$createdRoomsCount} room(s) created";
         $extraText = !empty($extraParts) ? ' (' . implode(', ', $extraParts) . ')' : '';
-        $message = "Import finished: {$importedCount} resident(s) imported, {$skippedCount} row(s) skipped{$extraText}.";
+        $message = "Import finished: {$importedCount} resident(s) imported, {$updatedCount} updated, {$skippedCount} row(s) skipped{$extraText}.";
 
         return $this->response->setJSON([
             'status'                   => $overallStatus,
             'message'                  => $message,
             'imported_count'           => $importedCount,
+            'updated_count'            => $updatedCount,
             'skipped_count'            => $skippedCount,
             'created_buildings_count'  => $createdBuildingsCount,
             'created_room_types_count' => $createdRoomTypesCount,

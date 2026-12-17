@@ -195,16 +195,14 @@
                   <div class="card">
                     <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
                       <h5 class="mb-0">Add Inmates</h5>
-                      <?php if (false): ?>
                       <div class="d-flex align-items-center gap-2">
                         <button type="button" class="btn btn-success btn-sm d-flex align-items-center gap-1 shadow-sm" data-bs-toggle="modal" data-bs-target="#importExcelModal">
-                          <i class="bx bx-file me-1"></i> Import Excel / CSV
+                          <i class="bx bx-file me-1"></i> Import / Update Excel
                         </button>
                         <a href="<?php echo base_url('Admin/Inmates/DownloadSample'); ?>" class="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" title="Download Excel template">
                           <i class="bx bx-download me-1"></i> Sample Template
                         </a>
                       </div>
-                      <?php endif; ?>
                     </div>
                     <div class="card-body">
                       <form id="add_form" enctype="multipart/form-data">
@@ -429,10 +427,10 @@
                         <div class="flex-grow-1">
                           <strong>Supported Columns in Excel / CSV:</strong>
                           <div class="mt-1">
-                            <div class="mb-1"><strong>Required:</strong> <span class="badge bg-white text-primary border">Full Name</span> <span class="badge bg-white text-primary border">Building Name</span> <span class="badge bg-white text-primary border">Room Name</span></div>
-                            <div><strong>Optional:</strong> Phone Number, Age, Building Type / Room Type, Mail / Email, WhatsApp Number, Join Date (defaults to today), Duration of Stay (defaults to Long Term), Check Out Date, Place of Work / College, Guardian Name, Relation, Guardian Contact.</div>
+                            <div class="mb-1"><strong>Required (new):</strong> <span class="badge bg-white text-primary border">Full Name</span> <span class="badge bg-white text-primary border">Building Name</span> <span class="badge bg-white text-primary border">Room Name</span></div>
+                            <div><strong>Optional / Update:</strong> Inmate UID (e.g., IN000123), Phone Number, Age, Building Type / Room Type, Mail / Email, WhatsApp Number, Join Date (defaults to today), Duration of Stay (defaults to Long Term), Check Out Date, Caution Deposit, Place of Work / College, Guardian Name, Relation, Guardian Contact.</div>
                             <small class="text-muted d-block mt-1.5" style="font-size:11px;">
-                              Missing Buildings, Room Types, and Rooms are automatically created if they don't exist yet (no duplicates). Tariffs, Admission Fee, and Caution Deposit are resolved automatically!
+                              Missing Buildings, Room Types, and Rooms are automatically created if they don't exist yet (no duplicates). Existing inmates matched by UID, Phone, Email, or Name + Room can be updated cleanly without creating duplicate records.
                             </small>
                           </div>
                           <div class="mt-2.5">
@@ -454,24 +452,35 @@
 
                       <!-- Options -->
                       <div class="row g-2 mb-3">
-                        <div class="col-md-6">
+                        <div class="col-md-4">
+                          <div class="form-check form-switch p-2.5 bg-light rounded border h-100">
+                            <input class="form-check-input ms-0 me-2" type="checkbox" id="update_existing" name="update_existing" value="1" checked>
+                            <label class="form-check-label fw-semibold text-dark" for="update_existing" style="font-size:12.5px;">
+                              Update existing inmates
+                            </label>
+                            <small class="text-muted d-block ps-4 ms-2" style="font-size:11px;">
+                              Matches by UID, Phone, Email, or Name+Room and updates instead of duplicating.
+                            </small>
+                          </div>
+                        </div>
+                        <div class="col-md-4">
                           <div class="p-2.5 bg-light rounded border h-100 d-flex align-items-center gap-2">
                             <span class="badge bg-success p-1.5 rounded-circle"><i class="bx bx-check-shield fs-5 text-white"></i></span>
                             <div>
-                              <strong class="d-block text-dark" style="font-size:12.5px;">Strict Duplicate Protection</strong>
-                              <small class="text-muted d-block" style="font-size:11px;">Prevents duplicate phone, email, or resident within file & database.</small>
+                              <strong class="d-block text-dark" style="font-size:12.5px;">No Duplicate Data</strong>
+                              <small class="text-muted d-block" style="font-size:11px;">Blocks duplicate rows in file &amp; phone/email conflicts across inmates.</small>
                             </div>
                             <input type="hidden" name="skip_duplicates" value="1">
                           </div>
                         </div>
-                        <div class="col-md-6">
+                        <div class="col-md-4">
                           <div class="form-check form-switch p-2.5 bg-light rounded border h-100">
                             <input class="form-check-input ms-0 me-2" type="checkbox" id="ignore_capacity" name="ignore_capacity" value="1">
                             <label class="form-check-label fw-semibold text-dark" for="ignore_capacity" style="font-size:12.5px;">
-                              Allow over-capacity assignment
+                              Allow over-capacity
                             </label>
                             <small class="text-muted d-block ps-4 ms-2" style="font-size:11px;">
-                              Useful when bulk migrating existing/legacy resident records.
+                              Useful when bulk migrating or updating room assignments.
                             </small>
                           </div>
                         </div>
@@ -689,6 +698,9 @@
                       if (res.imported_count !== undefined) {
                         badgesHtml += '<span class="badge bg-success">' + res.imported_count + ' Imported</span> ';
                       }
+                      if (res.updated_count !== undefined && res.updated_count > 0) {
+                        badgesHtml += '<span class="badge bg-primary">' + res.updated_count + ' Updated</span> ';
+                      }
                       if (res.skipped_count !== undefined) {
                         badgesHtml += '<span class="badge bg-warning text-dark">' + res.skipped_count + ' Skipped</span> ';
                       }
@@ -696,15 +708,20 @@
 
                       if (res.logs && res.logs.length > 0) {
                         $.each(res.logs, function(idx, item) {
-                          var icon = item.status === 'success'
-                            ? '<i class="bx bx-check text-success me-1"></i>'
-                            : '<i class="bx bx-info-circle text-warning me-1"></i>';
-                          var textClass = item.status === 'success' ? 'text-success' : 'text-muted';
+                          var icon = '<i class="bx bx-info-circle text-warning me-1"></i>';
+                          var textClass = 'text-muted';
+                          if (item.status === 'success') {
+                            icon = '<i class="bx bx-check text-success me-1"></i>';
+                            textClass = 'text-success';
+                          } else if (item.status === 'updated') {
+                            icon = '<i class="bx bx-refresh text-primary me-1"></i>';
+                            textClass = 'text-primary';
+                          }
                           $('#import_logs_list').append('<li class="py-1 border-bottom ' + textClass + '">' + icon + item.message + '</li>');
                         });
                       }
 
-                      if (res.imported_count > 0) {
+                      if ((res.imported_count || 0) + (res.updated_count || 0) > 0) {
                         $('#btn_goto_inmates').removeClass('d-none');
                         alertify.success(res.message).delay(4).dismissOthers();
                       } else {

@@ -300,16 +300,17 @@
                           </div>
                         </div>
 
+                        <?php $hasEmail = !empty(trim((string)($inmate->inmates_email ?? ''))); ?>
                         <div class="row mb-6">
-                          <label class="col-sm-2 col-form-label" for="html5-email-input">Email (Login ID)</label>
+                          <label class="col-sm-2 col-form-label" for="html5-email-input">Email (Login ID) <span class="text-danger">*</span></label>
                           <div class="col-sm-10">
                             <div class="input-group">
                               <span class="input-group-text bg-light text-muted border-end-0" id="email_lock_icon">
-                                <i class="fa fa-lock text-warning" style="font-size:15px;"></i>
+                                <i class="fa <?php echo $hasEmail ? 'fa-lock text-warning' : 'fa-unlock text-danger'; ?>" style="font-size:15px;"></i>
                               </span>
-                              <input type="email" class="form-control border-start-0 bg-light text-muted" name="inmates_email" id="html5-email-input" value="<?php echo esc($inmate->inmates_email ?? '');?>" data-original-email="<?php echo esc($inmate->inmates_email ?? '');?>" placeholder="inmate@example.com" readonly/>
-                              <button class="btn btn-outline-warning px-3" type="button" id="btn_unlock_email" title="Click to unlock and change email">
-                                <i class="fa fa-pencil me-1"></i> Change Email
+                              <input type="email" class="form-control border-start-0 <?php echo $hasEmail ? 'bg-light text-muted' : 'bg-white text-dark border-warning'; ?>" name="inmates_email" id="html5-email-input" value="<?php echo esc($inmate->inmates_email ?? '');?>" data-original-email="<?php echo esc($inmate->inmates_email ?? '');?>" placeholder="inmate@example.com" <?php echo $hasEmail ? 'readonly' : ''; ?> required/>
+                              <button class="btn <?php echo $hasEmail ? 'btn-outline-warning' : 'btn-outline-secondary'; ?> px-3" type="button" id="btn_unlock_email" title="Click to unlock and change email">
+                                <i class="fa <?php echo $hasEmail ? 'fa-pencil' : 'fa-undo'; ?> me-1"></i> <?php echo $hasEmail ? 'Change Email' : 'Cancel'; ?>
                               </button>
                             </div>
                             <div id="email_change_notice" class="mt-2 d-none">
@@ -592,8 +593,23 @@
                   }
                 });
 
-                /* Validate check out date after join in date on submit */
+                /* Validate required fields & check out date on submit */
                 $('#edit_form').on('submit', function(e){
+                  var $emailInput = $('#html5-email-input');
+                  var emailVal = $.trim($emailInput.val());
+                  var emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+                  if (!emailVal || !emailPattern.test(emailVal)) {
+                    e.preventDefault();
+                    if ($emailInput.prop('readonly')) {
+                      $('#btn_unlock_email').trigger('click');
+                    } else {
+                      $emailInput.focus();
+                    }
+                    alertify.error(!emailVal ? 'Email address is required.' : 'Please enter a valid email address.').delay(4).dismissOthers();
+                    return false;
+                  }
+
                   var join = $('#check_in-date-input').val();
                   var co = $('#check_out-date-input').val();
 

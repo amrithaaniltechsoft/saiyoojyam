@@ -67,6 +67,7 @@
                             <tbody>
                               <tr><th class="text-nowrap" style="width:140px;">Phone</th><td><?php echo $inmate->inmates_phone_no; ?></td></tr>
                               <tr><th>WhatsApp</th><td><?php echo $inmate->inmates_whats_app_number; ?></td></tr>
+                              <tr><th>Email</th><td><?php echo !empty($inmate->inmates_email) ? esc($inmate->inmates_email) : '---'; ?></td></tr>
                             </tbody>
                           </table>
                         </div>

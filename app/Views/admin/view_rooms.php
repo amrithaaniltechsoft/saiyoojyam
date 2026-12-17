@@ -82,7 +82,7 @@
               <div class="card">
                 <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
                   <h5 class="mb-0">View Room</h5>
-                  <div class="d-flex align-items-center gap-2">
+                  <div class="d-none align-items-center gap-2">
                     <button type="button" class="btn btn-success btn-sm d-flex align-items-center gap-1 shadow-sm" data-bs-toggle="modal" data-bs-target="#importExcelModal">
                       <i class="bx bx-file me-1"></i> Import Excel / CSV
                     </button>

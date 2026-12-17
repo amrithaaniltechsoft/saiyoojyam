@@ -12,6 +12,62 @@
 
   <!--header section end-->
 
+  <!-- Select2 CSS & Bootstrap 5 Theme -->
+  <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet"/>
+  <link href="https://cdn.jsdelivr.net/npm/select2-bootstrap-5-theme@1.3.0/dist/select2-bootstrap-5-theme.min.css" rel="stylesheet"/>
+
+  <style>
+    /* Select2 Bootstrap 5 Styling */
+    .select2-container--bootstrap-5 .select2-selection {
+      min-height: 40px !important;
+      border-radius: 8px !important;
+      border: 1.5px solid #d9dee3 !important;
+      font-size: 13.5px !important;
+      background: #ffffff !important;
+      transition: border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
+    }
+    .select2-container--bootstrap-5 .select2-selection--single {
+      height: 40px !important;
+      display: flex !important;
+      align-items: center !important;
+    }
+    .select2-container--bootstrap-5 .select2-selection--single .select2-selection__rendered {
+      line-height: 38px !important;
+      padding-left: 12px !important;
+      color: #495057 !important;
+    }
+    .select2-container--bootstrap-5.select2-container--focus .select2-selection {
+      border-color: #696cff !important;
+      box-shadow: 0 0 0 0.2rem rgba(105, 108, 255, 0.15) !important;
+    }
+    .select2-container--bootstrap-5 .select2-dropdown {
+      border-radius: 8px !important;
+      border-color: #d9dee3 !important;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15) !important;
+      font-size: 13.5px !important;
+      z-index: 9999 !important;
+    }
+    .select2-container--bootstrap-5 .select2-search--dropdown {
+      display: block !important;
+      padding: 8px !important;
+      background: #f8f9fa;
+      border-bottom: 1px solid #ebecef;
+    }
+    .select2-container--bootstrap-5 .select2-search--dropdown .select2-search__field {
+      display: block !important;
+      width: 100% !important;
+      border-radius: 6px !important;
+      border: 1px solid #ced4da !important;
+      font-size: 13.5px !important;
+      padding: 7px 12px !important;
+      outline: none !important;
+    }
+    .select2-container--bootstrap-5 .select2-search--dropdown .select2-search__field:focus {
+      border-color: #696cff !important;
+      box-shadow: 0 0 0 0.2rem rgba(105, 108, 255, 0.15) !important;
+    }
+  </style>
+
 
 
        
@@ -34,7 +90,7 @@
 
                     <div class="row g-3 align-items-center justify-content-center mb-3">
                       <div class="col-md-4 col-lg-3">
-                        <select id="building_filter" class="form-select build_clz" name="building">
+                        <select id="building_filter" class="form-select select2-filter build_clz" name="building" data-placeholder="All Buildings">
                           <option value="">All Buildings</option>
                           <?php foreach($buildings as $build){ ?>
                             <option value="<?php echo $build->building_id; ?>" <?php if($selected_building == $build->building_id){echo "selected"; }?>><?php echo $build->building_name;?></option>
@@ -43,7 +99,7 @@
                       </div>
 
                       <div class="col-md-4 col-lg-3">
-                        <select id="room_type_filter" class="form-select room_clz" name="room_type">
+                        <select id="room_type_filter" class="form-select select2-filter room_clz" name="room_type" data-placeholder="All Room Types">
                           <option value="">All Room Types</option>
                           <?php foreach($rooms_types as $rt){ ?> 
                             <option value="<?php echo $rt->room_type_id; ?>" <?php if($selected_room_type == $rt->room_type_id){echo "selected";}?>><?php echo $rt->room_type_name;?></option>
@@ -136,6 +192,9 @@
 
             <!--Footer section end-->
 
+            <!-- Select2 JS -->
+            <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
+
             <script>
 
               function cannotDeleteTariff(uids) {
@@ -148,8 +207,25 @@
               }
 
               $(document).ready(function() {
+                // Initialize Select2 with search enabled on filter dropdowns
+                $('#building_filter').select2({
+                  theme: 'bootstrap-5',
+                  placeholder: 'All Buildings',
+                  allowClear: true,
+                  width: '100%',
+                  minimumResultsForSearch: 0
+                });
+
+                $('#room_type_filter').select2({
+                  theme: 'bootstrap-5',
+                  placeholder: 'All Room Types',
+                  allowClear: true,
+                  width: '100%',
+                  minimumResultsForSearch: 0
+                });
+
                 // When building changes: fetch room types of that building via AJAX and submit
-                $('#filter_form .build_clz').on('change', function() {
+                $('#building_filter').on('change', function() {
                   var buildId = $(this).val();
 
                   $.ajax({
@@ -159,21 +235,31 @@
                     success: function(data) {
                       try {
                         var res = JSON.parse(data);
-                        $('#filter_form .room_clz').html(res.rooms);
+                        $('#room_type_filter').html(res.rooms);
                       } catch (e) {}
-                      $('#filter_form .room_clz').val('');
+                      $('#room_type_filter').val('');
                       $('#filter_form').submit();
                     },
                     error: function() {
-                      $('#filter_form .room_clz').val('');
+                      $('#room_type_filter').val('');
                       $('#filter_form').submit();
                     }
                   });
                 });
 
                 // Auto-submit on room type change
-                $('#filter_form .room_clz').on('change', function() {
+                $('#room_type_filter').on('change', function() {
                   $('#filter_form').submit();
+                });
+
+                // Auto-focus search input field when Select2 dropdown opens
+                $(document).on('select2:open', function() {
+                  setTimeout(function() {
+                    var searchInput = document.querySelector('.select2-container--open .select2-search__field');
+                    if (searchInput) {
+                      searchInput.focus();
+                    }
+                  }, 50);
                 });
               });
 

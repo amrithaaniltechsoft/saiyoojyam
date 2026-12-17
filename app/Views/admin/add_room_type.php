@@ -23,7 +23,7 @@
                   <div class="card">
                     <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
                       <h5 class="mb-0">Add Room Type</h5>
-                      <div class="d-flex flex-wrap align-items-center gap-2">
+                      <div class="d-none flex-wrap align-items-center gap-2">
                         <a href="<?= base_url() ?>Admin/RoomTypes/DownloadSample" class="btn btn-outline-secondary btn-sm">
                           <i class="bx bx-download me-1"></i> Sample Template
                         </a>

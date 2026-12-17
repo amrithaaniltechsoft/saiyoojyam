@@ -924,7 +924,22 @@ $joins = array(
                 }
 
                 if (!empty($data['inmates_check_out']) && $data['inmates_check_out'] != '0000-00-00') {
-                    $monthly_rent = $this->getVacatingRent($data['rent_per_month'], $data['payment_month'], $data['inmates_check_out'], $check_in_date);
+                    $co_ym = date('Y-m', strtotime($data['inmates_check_out']));
+                    $pm_ym = date('Y-m', strtotime($data['payment_month']));
+                    if ($co_ym == $pm_ym) {
+                        if ($join_day >= 21) {
+                            $next_month_vacating = $this->getVacatingRent($data['rent_per_month'], $data['payment_month'], $data['inmates_check_out'], $check_in_date);
+                            $join_partial = $monthly_rent - $data['rent_per_month'];
+                            $monthly_rent = round(max(0, $join_partial) + $next_month_vacating, 2);
+                        } else {
+                            $monthly_rent = $this->getVacatingRent($data['rent_per_month'], $data['payment_month'], $data['inmates_check_out'], $check_in_date);
+                        }
+                    } elseif ($join_day >= 21 && $co_ym == date('Y-m', strtotime($check_in_date))) {
+                        $join_effective_tariff = $this->getEffectiveTariff($id, $check_in_date);
+                        $join_rent = !empty($join_effective_tariff) ? $this->getApplicableRent($join_effective_tariff->tariffs_id, $check_in_date, $join_effective_tariff->tariffs_price) : $data['tariffs']->tariffs_price;
+                        $monthly_rent = $this->getVacatingRent($join_rent, date('Y-m-01', strtotime($check_in_date)), $data['inmates_check_out'], $check_in_date);
+                        $data['payment_month'] = date('Y-m-01', strtotime($check_in_date));
+                    }
                 }
 
                 $data['rent_per_month'] = $monthly_rent;
